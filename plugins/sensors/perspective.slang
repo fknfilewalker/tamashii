@@ -5,7 +5,7 @@ namespace sensors {
         public no_diff DiffTensor<m4x4<Real>, 1> to_sensor; // view matrix
         public no_diff DiffTensor<m4x4<Real>, 1> to_sample; // projection matrix
         public rfilters::Box<Real> rfilter;
-        Real fov_x, near, far;
+        Real fov_y, near, far;
         public films::HDRTexture2D<Real, 4> sfilm;
 
         typealias Real2 = vector<Real, 2>;
@@ -13,11 +13,11 @@ namespace sensors {
         typealias Real4 = vector<Real, 4>;
 
         public enum class FovAxis { X, Y };
-        public __init(Real fov, FovAxis fov_axis = FovAxis::X, Real near = Real(0.01), Real far = Real(10000)) {
-            if (fov_axis == FovAxis::Y) {
-                fov = degrees(Real(2) * atan(tan(radians(fov) * Real(0.5)) * sfilm.aspect()));
+        public __init(Real fov, FovAxis fov_axis = FovAxis::Y, Real near = Real(0.01), Real far = Real(10000)) {
+            if (fov_axis == FovAxis::X) {
+                fov = degrees(Real(2) * atan(tan(radians(fov) * Real(0.5)) * sfilm.inv_aspect()));
             }
-            this.fov_x = fov; this.near = near; this.far = far;
+            this.fov_y = fov; this.near = near; this.far = far;
             update();
         }
 
@@ -29,7 +29,7 @@ namespace sensors {
         [mutating]
         public void update() {
             if (!to_sample.is_valid()) return;
-            var projection = Transform<Real>::perspective(fov_x, near, far);
+            var projection = Transform<Real>::perspective(fov_y, near, far);
             projection.forward[0][0] *= sfilm.inv_aspect();
             projection.inverse[0][0] *= sfilm.aspect();
             to_sample[{0}] = projection.forward;

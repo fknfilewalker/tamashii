@@ -51,15 +51,15 @@ class Perspective(Camera):
                  to_sensor: 'spy.float4x4param',
                  film: films.HDRFilm, 
                  fov: float=60, 
-                 fov_axis: FovAxis=FovAxis.X, 
+                 fov_axis: FovAxis=FovAxis.Y, 
                  near: float=0.01, 
                  far: float=10000,
                  name: str="",
                  distance: float=1.0):
         super().__init__(name, to_sensor, distance, film)
-        self.near, self.far, self.fov_x = near, far, fov
-        if fov_axis == FovAxis.Y:
-            self.fov_x = spy.math.degrees(2.0 * spy.math.atan(spy.math.tan(spy.math.radians(fov) * 0.5) * self.film.aspect()))
+        self.near, self.far, self.fov_y = near, far, fov
+        if fov_axis == FovAxis.X:
+            self.fov_y = spy.math.degrees(2.0 * spy.math.atan(spy.math.tan(spy.math.radians(fov) * 0.5) / self.film.aspect()))
         self.update_projection()
 
     @staticmethod
@@ -68,7 +68,7 @@ class Perspective(Camera):
                  up: 'spy.float3param', 
                  film: films.HDRFilm, 
                  fov: float=60, 
-                 fov_axis: FovAxis=FovAxis.X, 
+                 fov_axis: FovAxis=FovAxis.Y, 
                  near: float=0.01, 
                  far: float=10000,
                  name: str = ""):
@@ -87,7 +87,7 @@ class Perspective(Camera):
         pass
 
     def update_projection(self):
-        self.to_sample = spy.math.perspective(spy.math.radians(self.fov_x), self.film.aspect(), self.near, self.far)
+        self.to_sample = spy.math.perspective(spy.math.radians(self.fov_y), self.film.aspect(), self.near, self.far)
         # flip y axis
         self.to_sample = spy.math.transpose(spy.math.mul(spy.float4x4([1,0,0,0,0,-1,0,0,0,0,1,0,0,0,0,1]), self.to_sample))
 
