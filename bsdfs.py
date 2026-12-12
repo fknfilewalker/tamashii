@@ -4,16 +4,68 @@ import tamashii.core as core
 class Bsdf(core.Interface):
     INTERFACE = "IBsdf<float>"
 
-# https://en.wikipedia.org/wiki/Refractive_index#Typical_values
-class Fresnel:
-    vacuum: float = 1.0
-    air: float = 1.000293
-    water: float = 1.333
-    ice: float = 1.31
-    glass: float = 1.52
-    flint_glass: float = 1.69
-    sapphire: float = 1.77
-    diamond: float = 2.42
+class Ior:
+    """Real indices of refraction of dielectrics. The attributes are the table: get() looks names up
+    with spaces as underscores ("flint glass" -> Ior.flint_glass).
+    https://en.wikipedia.org/wiki/Refractive_index#Typical_values where Mitsuba has no value."""
+    vacuum = 1.0
+    air = 1.000277
+    helium = 1.000036
+    hydrogen = 1.000132
+    water = 1.3330
+    water_ice = 1.31
+    ice = water_ice
+    ethanol = 1.361
+    acetone = 1.36
+    fused_quartz = 1.458
+    pyrex = 1.470
+    acrylic_glass = 1.49
+    polypropylene = 1.49
+    bk7 = 1.5046
+    glass = 1.52
+    sodium_chloride = 1.544
+    amber = 1.55
+    pet = 1.5750
+    flint_glass = 1.69
+    sapphire = 1.77
+    diamond = 2.419
+
+    @classmethod
+    def get(cls, value: str | float) -> float:
+        """An index of refraction given as a number or by name."""
+        if not isinstance(value, str):
+            return float(value)
+        ior = getattr(cls, value.lower().replace(" ", "_"), None)
+        if not isinstance(ior, float):
+            raise KeyError(f"unknown index of refraction '{value}'")
+        return ior
+
+    @staticmethod
+    def f0(eta_i: float, eta_t: float) -> float:
+        """Reflectance of a dielectric interface at normal incidence."""
+        return ((eta_t - eta_i) / (eta_t + eta_i)) ** 2
+
+class ComplexIor:
+    """Complex indices of refraction (eta, k) of conductors in RGB, by their Mitsuba names. The
+    attributes are the table, get() looks names up."""
+    Ag = (spy.float3(0.155265, 0.116723, 0.138342), spy.float3(4.82835, 3.12225, 2.14696))
+    Al = (spy.float3(1.65746, 0.880369, 0.521229), spy.float3(9.22387, 6.26952, 4.837))
+    Au = (spy.float3(0.143119, 0.374957, 1.44248), spy.float3(3.98316, 2.38572, 1.60322))
+    Cr = (spy.float3(4.36968, 2.9167, 1.6547), spy.float3(5.20643, 4.23136, 3.75495))
+    Cu = (spy.float3(0.200438, 0.924033, 1.10221), spy.float3(3.91295, 2.45285, 2.14219))
+
+    @classmethod
+    def get(cls, name: str) -> tuple[spy.float3, spy.float3]:
+        """(eta, k) of a named conductor."""
+        ior = getattr(cls, name, None)
+        if not isinstance(ior, tuple):
+            raise KeyError(f"unknown conductor '{name}'")
+        return ior
+
+    @staticmethod
+    def f0(eta: spy.float3, k: spy.float3) -> spy.float3:
+        """Reflectance at normal incidence, ((eta - 1)^2 + k^2) / ((eta + 1)^2 + k^2)."""
+        return ((eta - 1) * (eta - 1) + k * k) / ((eta + 1) * (eta + 1) + k * k)
 
 class Diffuse(Bsdf):
 
@@ -34,8 +86,8 @@ class Plastic(Bsdf):
     def __init__(self,
                  reflectance: core.Texture[spy.float3]=core.Texture(spy.float3(0.5)),
                  roughness: core.Texture[float]=core.Texture(0.5),
-                 eta_i: core.Texture[float]=core.Texture(Fresnel.air),
-                 eta_t: core.Texture[float]=core.Texture(Fresnel.glass),
+                 eta_i: core.Texture[float]=core.Texture(Ior.air),
+                 eta_t: core.Texture[float]=core.Texture(Ior.glass),
                  name: str=""):
         self.name = name
         self.reflectance = reflectance
@@ -57,8 +109,8 @@ class Dielectric(Bsdf):
     def __init__(self,
                  reflectance: core.Texture[spy.float3]=core.Texture(spy.float3(0.5)),
                  roughness: core.Texture[float]=core.Texture(0.5),
-                 eta_i: core.Texture[float]=core.Texture(Fresnel.air),
-                 eta_t: core.Texture[float]=core.Texture(Fresnel.glass),
+                 eta_i: core.Texture[float]=core.Texture(Ior.air),
+                 eta_t: core.Texture[float]=core.Texture(Ior.glass),
                  name: str=""):
         self.name = name
         self.reflectance = reflectance
@@ -80,8 +132,8 @@ class Conductor(Bsdf):
     def __init__(self,
                  reflectance: core.Texture[spy.float3]=core.Texture(spy.float3(0.5)),
                  roughness: core.Texture[float]=core.Texture(0.5),
-                 eta: core.Texture[spy.float3]=core.Texture(spy.float3(1.657460, 0.880369, 0.521229)),
-                 k: core.Texture[spy.float3]=core.Texture(spy.float3(9.223869, 6.269523, 4.837001)),
+                 eta: core.Texture[spy.float3]=core.Texture(ComplexIor.Al[0]),
+                 k: core.Texture[spy.float3]=core.Texture(ComplexIor.Al[1]),
                  name: str=""):
         self.name = name
         self.reflectance = reflectance

@@ -94,38 +94,111 @@ class Scene():
                     transform = transform.translate(spy.float3(float(e.get('x', '0')), float(e.get('y', '0')), float(e.get('z', '0'))))
                 return transform
             
-            def parse_texture(element):
+            # <default name=".." value=".."/>, referenced as $name in attribute values
+            defaults = {e.get('name'): e.get('value', '') for e in root.findall('default')}
+
+            def resolve(value: str | None) -> str:
+                value = value or ''
+                return defaults.get(value[1:], value) if value.startswith('$') else value
+
+            def vec3(value: str | None) -> np.ndarray:
+                vals = [float(x) for x in resolve(value).replace(',', ' ').split()]
+                return np.array(vals * 3 if len(vals) == 1 else vals, dtype=np.float32)
+
+            images = {}  # shared between the bsdfs that use the same file
+
+            def parse_texture(element, default=0.5):
+                if element is None:
+                    return core.Texture(spy.float3(default))
                 match element.tag:
-                    case 'rgb': 
-                        val = element.get('value', '0.5 0.5 0.5')
-                        return core.Texture(spy.float3(*[float(x) for x in val.replace(',', ' ').split()]))
+                    case 'rgb' | 'float':
+                        return core.Texture(spy.float3(*vec3(element.get('value', str(default)))))
                     case 'texture':
-                        filename = element.find(".//string[@name='filename']").get('value')
+                        filename = resolve(element.find(".//string[@name='filename']").get('value'))
                         raw = element.find(".//boolean[@name='raw']")
                         raw = raw is not None and raw.get('value', 'false').lower() == 'true'
-                        return core.Texture(spy.float3(1), core.ImageResource.from_image(program.device, spy.Bitmap(str(directory / filename)), raw=raw))
-                return core.Texture(spy.float3(0.5))
+                        if (filename, raw) not in images:
+                            images[filename, raw] = core.ImageResource.from_image(program.device, spy.Bitmap(str(directory / filename)), raw=raw)
+                        return core.Texture(spy.float3(1), images[filename, raw])
+                return core.Texture(spy.float3(default))
 
-            def parse_bsdf(element):
-                if element.get('type') == 'bumpmap':
-                    element = element.find("bsdf")
-                id = element.get('id', '')
-                if element.get('type') == 'twosided':
-                    element = element.find("bsdf")
-                match element.get('type'):
+            def approximate(name, what):
+                import warnings
+                warnings.warn(f"{file.name}: bsdf '{name}': {what}", stacklevel=2)
+
+            def parse_bsdf(element, name=''):
+                if element is None:  # a shape without a bsdf: Mitsuba's default
+                    return bsdfs.Diffuse(name=name, reflectance=core.Texture(spy.float3(0.5)))
+                name = name or element.get('id', '')
+                kind = element.get('type')
+                if kind == 'mask':
+                    approximate(name, "opacity ignored, rendered opaque")
+                    return parse_bsdf(element.find('bsdf'), name)
+                # wrappers: every surface is shaded from both sides, bump maps are not supported
+                if kind in ('twosided', 'bumpmap'):
+                    if kind == 'bumpmap':
+                        approximate(name, "bump map ignored")
+                    return parse_bsdf(element.find('bsdf'), name)
+
+                def param(key):
+                    return element.find(f"*[@name='{key}']")
+
+                def number(key, default):
+                    e = param(key)
+                    if e is None:
+                        return default
+                    value = resolve(e.get('value'))
+                    return bsdfs.Ior.get(value if e.tag == 'string' else float(value))
+
+                def color(key, default):
+                    e = param(key)
+                    return vec3(e.get('value')) if e is not None and e.tag in ('rgb', 'float') else np.full(3, default, np.float32)
+
+                # Mitsuba's alpha is the GGX alpha, the renderer squares its roughness
+                roughness = core.Texture(math.sqrt(number('alpha', 0.1))) if kind.startswith('rough') else core.Texture(0.0)
+                match kind:
                     case 'diffuse':
-                        e = element.find("*[@name='reflectance']")
-                        return bsdfs.Diffuse(name=id, reflectance=parse_texture(e))
-                    case 'roughplastic':
-                        e = element.find("*[@name='diffuse_reflectance']")
-                        return bsdfs.Diffuse(name=id, reflectance=parse_texture(e))
-                    case 'roughconductor':
-                        return bsdfs.Diffuse(name=id, reflectance=core.Texture(spy.float3(0.5)))
-                    case 'dielectric':
-                        return bsdfs.Diffuse(name=id, reflectance=core.Texture(spy.float3(0.5)))
-                    case 'conductor':
-                        return bsdfs.Diffuse(name=id, reflectance=core.Texture(spy.float3(0.5)))
-                return None
+                        return bsdfs.Diffuse(name=name, reflectance=parse_texture(param('reflectance')))
+                    case 'plastic' | 'roughplastic':
+                        return bsdfs.Plastic(name=name, reflectance=parse_texture(param('diffuse_reflectance')), roughness=roughness,
+                                             eta_i=core.Texture(number('ext_ior', bsdfs.Ior.air)),
+                                             eta_t=core.Texture(number('int_ior', bsdfs.Ior.polypropylene)))
+                    case 'conductor' | 'roughconductor':
+                        # the renderer's conductor is Schlick on its reflectance: the complex IOR enters as
+                        # its reflectance at normal incidence, times specular_reflectance
+                        material = param('material')
+                        material = resolve(material.get('value')) if material is not None else ('none' if param('eta') is None else '')
+                        specular = spy.float3(*color('specular_reflectance', 1.0))
+                        if material == 'none':  # a perfect mirror
+                            eta, k, f0 = spy.float3(1.0), spy.float3(0.0), spy.float3(1.0)
+                        else:
+                            if not material:
+                                eta, k = spy.float3(*color('eta', 0.0)), spy.float3(*color('k', 0.0))
+                            else:
+                                try:
+                                    eta, k = bsdfs.ComplexIor.get(material)
+                                except KeyError:
+                                    approximate(name, f"unknown conductor '{material}', using Al")
+                                    eta, k = bsdfs.ComplexIor.Al
+                            f0 = bsdfs.ComplexIor.f0(eta, k)
+                        return bsdfs.Conductor(name=name, reflectance=core.Texture(f0 * specular), roughness=roughness,
+                                               eta=core.Texture(eta), k=core.Texture(k))
+                    case 'dielectric' | 'roughdielectric' | 'thindielectric':
+                        eta_i = number('ext_ior', bsdfs.Ior.air)
+                        eta_t = number('int_ior', bsdfs.Ior.bk7)
+                        transmittance = color('specular_transmittance', 1.0)
+                        if not transmittance.any():
+                            # no transmission: only the Fresnel reflection of the surface remains
+                            f0 = bsdfs.Ior.f0(eta_i, eta_t)
+                            return bsdfs.Conductor(name=name, reflectance=core.Texture(spy.float3(f0)), roughness=roughness)
+                        if kind == 'thindielectric':
+                            # a thin sheet does not bend light: pass straight through, loses its reflection
+                            approximate(name, "thin dielectric rendered as a pass-through surface")
+                            eta_t = eta_i
+                        return bsdfs.Dielectric(name=name, reflectance=core.Texture(spy.float3(*transmittance)), roughness=roughness,
+                                                eta_i=core.Texture(eta_i), eta_t=core.Texture(eta_t))
+                approximate(name, f"unsupported type '{kind}', using a grey diffuse")
+                return bsdfs.Diffuse(name=name, reflectance=core.Texture(spy.float3(0.5)))
             
             def parse_color(element):
                 match element.tag:
@@ -159,7 +232,7 @@ class Scene():
                     emission = spy.float3(0)
                     if (emitter := child.find('emitter')) is not None:
                         val = emitter.find(".//rgb[@name='radiance']").get('value')
-                        emission = spy.float3(*[float(x) for x in val.replace(',', ' ').split()])
+                        emission = spy.float3(*vec3(val))
                     
                     if stype in ['obj', 'ply']:
                         filename = child.find(".//string[@name='filename']").get('value')
@@ -167,6 +240,9 @@ class Scene():
                             id = filename
                         mesh = shapes.Mesh.from_file(name=id, file=directory / filename, bsdf=bsdf_idx, to_world=parse_transform(child))
                         mesh.emission = emission
+                        face_normals = child.find("boolean[@name='face_normals']")
+                        if face_normals is not None and resolve(face_normals.get('value', 'false')).lower() == 'true':
+                            mesh.normals = np.zeros(0, dtype=np.float32)  # flat shading from the geometric normal
                         if len(mesh.texcoords) > 0:
                             mesh.texcoords[1::2] = 1.0 - mesh.texcoords[1::2]
                         shape_list.append(mesh)
@@ -188,22 +264,38 @@ class Scene():
                     stype = child.get('type')
                     id = child.get('id', '')
                     if stype == 'perspective':
-                        film = films.HDRFilm(program.device)
+                        width, height = 768, 576  # Mitsuba's film default
+                        if (film_element := child.find('film')) is not None:
+                            width = int(resolve(film_element.find("integer[@name='width']").get('value'))) if film_element.find("integer[@name='width']") is not None else width
+                            height = int(resolve(film_element.find("integer[@name='height']").get('value'))) if film_element.find("integer[@name='height']") is not None else height
+                        film = films.HDRFilm(program.device, width, height)
                         fov = 45.0
                         fov_element = child.find(".//float[@name='fov']")
                         if fov_element is not None:
-                            fov = float(fov_element.get('value', '45.0'))
-                        if (to_world_element := child.find("*[@name='to_world']")):
+                            fov = float(resolve(fov_element.get('value', '45.0')))
+                        # Mitsuba measures the fov along x by default; also y, the smaller or larger image
+                        # axis, or the diagonal (converted to x here)
+                        fov_axis = child.find("string[@name='fov_axis']")
+                        fov_axis = resolve(fov_axis.get('value')).lower() if fov_axis is not None else 'x'
+                        if fov_axis == 'smaller':
+                            fov_axis = 'x' if width <= height else 'y'
+                        elif fov_axis == 'larger':
+                            fov_axis = 'y' if width <= height else 'x'
+                        elif fov_axis == 'diagonal':
+                            fov = math.degrees(2.0 * math.atan(math.tan(math.radians(fov) * 0.5) * width / math.hypot(width, height)))
+                            fov_axis = 'x'
+                        axis = sensors.FovAxis.Y if fov_axis == 'y' else sensors.FovAxis.X
+                        if (to_world_element := child.find("*[@name='to_world']")) is not None:
                             if (e := to_world_element.find('lookat')) is not None:
                                 target = spy.float3(*[float(x) for x in e.get('target').replace(',', ' ').split()])
                                 eye = spy.float3(*[float(x) for x in e.get('origin').replace(',', ' ').split()])
                                 up = spy.float3(*[float(x) for x in e.get('up').replace(',', ' ').split()])
-                                sensor_list.append(sensors.Perspective.from_look_at(name=id, eye=eye, target=target, up=up, film=film, fov=fov))
+                                sensor_list.append(sensors.Perspective.from_look_at(name=id, eye=eye, target=target, up=up, film=film, fov=fov, fov_axis=axis))
                             else:
                                 # Mitsuba camera looks along +Z, renderer along -Z; flip X and Z (180° around Y)
                                 mitsuba_flip = spy.float4x4([-1,0,0,0,0,1,0,0,0,0,-1,0,0,0,0,1])
                                 to_world = spy.math.mul(parse_transform(child), mitsuba_flip)
-                                sensor_list.append(sensors.Perspective(name=id, to_sensor=spy.math.inverse(to_world), film=film, fov=fov))
+                                sensor_list.append(sensors.Perspective(name=id, to_sensor=spy.math.inverse(to_world), film=film, fov=fov, fov_axis=axis))
                         
             _bsdfs = core.ResourceBuffer[bsdfs.Bsdf](program, bsdf_list)
             _bsdfs.upload()
