@@ -91,6 +91,7 @@ namespace integrators {
 
                 // Next
                 let sample = shape.bsdf->sample(si, rng.next_float3());
+                if (sample.pdf <= 0.0f) break; // no valid direction
                 rs.weight *= sample.weight;
 
                 prev_bsdf_pdf = sample.pdf;

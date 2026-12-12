@@ -72,6 +72,7 @@ namespace integrators {
                 }
 
                 let sample = shape.bsdf->sample(si, rng.next_float3());
+                if (sample.pdf <= 0.0f) break; // no valid direction
                 rs.weight *= sample.weight * shading_normal_correction(si, sample.wo);
 
                 rs.ray.origin = si.sp.position;

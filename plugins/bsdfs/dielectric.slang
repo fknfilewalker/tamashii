@@ -115,7 +115,8 @@ namespace bsdfs {
         public Real pdf(SurfaceInteraction<Real> si, v3<Real> wo) {
             let mf = microfacet::GGX<Real>(roughness.sample(si.sp.uv));
             bool rough = mf.roughness > Real(0.01);
-            
+            if (!rough) return Real(0); // smooth: delta directions only
+
             Real _eta_i = eta_i.sample(si.sp.uv);
             Real _eta_t = eta_t.sample(si.sp.uv);
             Real widotn = Frame<Real>::cos_theta(si.wi);
