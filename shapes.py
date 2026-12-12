@@ -1,8 +1,31 @@
+from __future__ import annotations
+from abc import abstractmethod
 from tamashii._spy import spy
 import tamashii.core as core
 import numpy as np
 import numpy.typing as npt
 import tamashii.emitters as emitters
+
+class AABB:
+    min: spy.float3
+    max: spy.float3
+
+    def __init__(self, min: spy.float3 = spy.float3(float('inf')), max: spy.float3 = spy.float3(float('-inf'))):
+        self.min = min
+        self.max = max
+
+    def combine(self, other: AABB):
+        self.min = spy.float3(np.minimum(self.min, other.min))
+        self.max = spy.float3(np.maximum(self.max, other.max))
+
+    def transform(self, mat: 'spy.float4x4') -> AABB:
+        # the center moves with mat (row vectors: p @ mat), the half extent with its absolute values
+        m = mat.to_numpy()
+        lo, hi = np.array(self.min, dtype=np.float64), np.array(self.max, dtype=np.float64)
+        center = (lo + hi) * 0.5 @ m[:3, :3] + m[3, :3]
+        extent = (hi - lo) * 0.5 @ np.abs(m[:3, :3])
+        return AABB(spy.float3(*(center - extent)), spy.float3(*(center + extent)))
+
 
 class Shape(core.Interface):
     INTERFACE = "IShape<float>"
@@ -12,6 +35,13 @@ class Shape(core.Interface):
     emission: 'spy.float3param'
     to_world: 'spy.float4x4'
     to_world_tensor: spy.Tensor | None = None
+
+    def bounds(self) -> AABB:
+        return self.local_bounds().transform(self.to_world)
+
+    @abstractmethod
+    def local_bounds(self) -> AABB:
+        pass
 
 class Rectangle(Shape):
 
@@ -34,11 +64,14 @@ class Rectangle(Shape):
         cursor.film = self.film
         cursor.emission = self.emission
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
-        cursor.aabb.min = spy.float3(-0.5, 0.0, -0.5)
-        cursor.aabb.max = spy.float3(0.5, 0.0, 0.5)
+        bounds = self.local_bounds()
+        cursor.aabb.min, cursor.aabb.max = bounds.min, bounds.max
 
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
         pass
+
+    def local_bounds(self):
+        return AABB(spy.float3(-0.5, 0.0, -0.5), spy.float3(0.5, 0.0, 0.5))
 
 class Sphere(Shape):
 
@@ -61,8 +94,11 @@ class Sphere(Shape):
         cursor.emission = self.emission
         cursor.film = self.film
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
-        cursor.aabb.min = spy.float3(-0.5)
-        cursor.aabb.max = spy.float3(0.5)
+        bounds = self.local_bounds()
+        cursor.aabb.min, cursor.aabb.max = bounds.min, bounds.max
+
+    def local_bounds(self):
+        return AABB(spy.float3(-0.5), spy.float3(0.5))
 
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
         pass
@@ -335,6 +371,9 @@ class Mesh(Shape):
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
         pass
 
+    def local_bounds(self):
+        return AABB(self.aabb_min, self.aabb_max)
+
 class Instance(Shape):
     """Another placement of `shape`: shares its geometry buffers and BLAS, with its own
     bsdf, emission, transform and mask (defaulting to the shape's)."""
@@ -364,6 +403,9 @@ class Instance(Shape):
 
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
         pass
+
+    def local_bounds(self):
+        return self.shape.local_bounds()
 
 class AccelerationStructure:
     def __init__(self, device: spy.Device):

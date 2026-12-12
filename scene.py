@@ -51,6 +51,12 @@ class Scene():
             "emitter_count": len(self.emitters),
         }
 
+    def bounds(self) -> shapes.AABB:
+        result = shapes.AABB()
+        for shape in self.shapes:
+            result.combine(shape.bounds())
+        return result
+
     @staticmethod
     def from_file(program: spy.ShaderProgram, file: str | pathlib.Path) -> "Scene":
         file = pathlib.Path(file)
