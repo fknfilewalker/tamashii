@@ -46,7 +46,7 @@ namespace bsdfs {
 
             // weight
             sample.pdf = Real(1);
-            sample.weight = reflectance.sample(si.sp.uv);
+            sample.weight = reflection ? Spectrum<Real>(Real(1)) : reflectance.sample(si.sp.uv);
             if (reflection) /* specular */ {
                 if (rough) {
                     sample.weight *= safe_div(Real(1) + mf.g1(widotn), Real(1) + mf.g1(widotn) * mf.g1(wodotn));
@@ -85,9 +85,9 @@ namespace bsdfs {
 
             Real widotm = dot(si.wi, m);
             Real wodotm = dot(wo, m);
-            Spectrum<Real> diffuse = constants<Real>::inv_pi;
+            Spectrum<Real> diffuse = reflectance.sample(si.sp.uv) * constants<Real>::inv_pi;
             Real specular = rough ? ggx * microfacet::torrance_sparrow(widotn, wodotn) : Real(0);
-            return reflectance.sample(si.sp.uv) * lerp(diffuse, specular, fi) * max(wodotn, Real(0));
+            return lerp(diffuse, Spectrum<Real>(specular), fi) * max(wodotn, Real(0));
         }
 
         [Differentiable]
