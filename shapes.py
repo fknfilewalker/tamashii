@@ -135,47 +135,36 @@ class Mesh(Shape):
         self.aabb_min = spy.float3(*verts.min(axis=0))
         self.aabb_max = spy.float3(*verts.max(axis=0))
 
-        self.barycentric_areas = np.zeros(self.vertex_count, dtype=np.float32)
         primitive_count = self.index_count // 3 if self.index_count > 0 else self.vertex_count // 3
-        for i in range(primitive_count):
-            if self.index_count > 0:
-                idx0 = self.indices[i*3+0] * 3
-                idx1 = self.indices[i*3+1] * 3
-                idx2 = self.indices[i*3+2] * 3
-            else:
-                idx0 = i*9 + 0
-                idx1 = i*9 + 3
-                idx2 = i*9 + 6
-            v0 = self.vertices[idx0:idx0+3]
-            v1 = self.vertices[idx1:idx1+3]
-            v2 = self.vertices[idx2:idx2+3]
-            area = np.linalg.norm(np.cross(v1 - v0, v2 - v0)) * 0.5
-            self.barycentric_areas[idx0//3] += area / 3.0
-            self.barycentric_areas[idx1//3] += area / 3.0
-            self.barycentric_areas[idx2//3] += area / 3.0
+        triangles = (self.indices[:primitive_count * 3] if self.index_count > 0
+                     else np.arange(primitive_count * 3)).astype(np.int64).reshape(-1, 3)
+        v0, v1, v2 = verts[triangles[:, 0]], verts[triangles[:, 1]], verts[triangles[:, 2]]
+        area = np.linalg.norm(np.cross(v1 - v0, v2 - v0), axis=1) * 0.5
+        self.barycentric_areas = np.bincount(triangles.reshape(-1), weights=np.repeat(area / 3.0, 3),
+                                             minlength=self.vertex_count).astype(np.float32)
 
         # Build neighbor adjacency: for each triangle, find the neighboring triangle
         # sharing each edge. neighbors[i] = (n01, n12, n20) where:
         #   n01 = triangle sharing edge (v0, v1), or -1
         #   n12 = triangle sharing edge (v1, v2), or -1
         #   n20 = triangle sharing edge (v2, v0), or -1
-        self.neighbors = np.full((primitive_count, 3), -1, dtype=np.int32)
-        edge_map: dict[tuple[int, int], tuple[int, int]] = {}
-        for i in range(primitive_count):
-            if self.index_count > 0:
-                tri = (int(self.indices[i*3]), int(self.indices[i*3+1]), int(self.indices[i*3+2]))
-            else:
-                tri = (i*3, i*3+1, i*3+2)
-            for e in range(3):
-                a, b = tri[e], tri[(e + 1) % 3]
-                key = (min(a, b), max(a, b))
-                if key in edge_map:
-                    other_tri, other_edge = edge_map[key]
-                    self.neighbors[i, e] = other_tri
-                    self.neighbors[other_tri, other_edge] = i
-                else:
-                    edge_map[key] = (i, e)
-        self.neighbors = self.neighbors.flatten()
+        # On an edge shared by more triangles, the first one (in triangle, edge order) links
+        # to the last and every later one links to the first.
+        a, b = triangles, np.roll(triangles, -1, axis=1)
+        low, high = np.minimum(a, b).reshape(-1), np.maximum(a, b).reshape(-1)
+        half_edges = np.arange(len(low))  # triangle * 3 + edge
+        order = np.lexsort((half_edges, high, low))
+        starts = np.ones(len(order), dtype=bool)
+        starts[1:] = (low[order][1:] != low[order][:-1]) | (high[order][1:] != high[order][:-1])
+        group_starts = np.flatnonzero(starts)
+        group_ends = np.append(group_starts[1:], len(order))
+        first, last = order[group_starts], order[group_ends - 1]
+        neighbors = np.full(len(low), -1, dtype=np.int32)
+        later = ~starts
+        neighbors[order[later]] = first[np.cumsum(starts) - 1][later] // 3
+        shared = group_ends - group_starts >= 2
+        neighbors[first[shared]] = last[shared] // 3
+        self.neighbors = neighbors
 
         # GPU vertex positions; attach gradients with spy's own API when needed:
         #   mesh.positions = mesh.positions.with_grads(zero=True)
