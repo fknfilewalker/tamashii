@@ -15,13 +15,13 @@ namespace integrators {
         }
 
         [Differentiable]
-        public void sample(uint2 id, IScene<float> scene, inout IRandom rng) {
+        public void sample(uint2 id, IScene<float> scene, inout IRandom<float> rng) {
             var spectrum = Spectrum<float>(0);
 
-            let sensor = scene.sensors[DiscreteDistribution::sample_evenly_spaced_range(0, scene.sensor_count - 1, rng.next_float())];
+            let sensor = scene.sensors[DiscreteDistribution::sample_evenly_spaced_range(0, scene.sensor_count - 1, rng.next())];
             if (any(id >= sensor.film().shape().xy)) return;
 
-            var rs = sensor.sample_ray(rng.next_float2(), Coord(id));
+            var rs = sensor.sample_ray(rng.next2(), Coord(id));
             rs.weight *= scene.sensor_count;
 
             let nee = emitter_samples && scene.emitter_count > 0;
@@ -69,14 +69,14 @@ namespace integrators {
                 // Russian Roulette Path Termination
                 if (rr_depth > 0 && depth > rr_depth) {
                     const float p = min(max(rs.weight), 0.95f);
-                    if (rng.next_float() >= p) break;
+                    if (rng.next() >= p) break;
                     rs.weight /= p;
                 }
 
                 // Next Event Estimation
                 if (nee) {
-                    let emitter = scene.emitters[DiscreteDistribution::sample_evenly_spaced_range(0, scene.emitter_count - 1, rng.next_float())];
-                    let sample = emitter.sample_direction(si, rng.next_float3());
+                    let emitter = scene.emitters[DiscreteDistribution::sample_evenly_spaced_range(0, scene.emitter_count - 1, rng.next())];
+                    let sample = emitter.sample_direction(si, rng.next3());
                     let emitter_pdf = emitter_choice_pdf * sample.pdf;
                     if (emitter_pdf > 0.0f) {
                         Ray<float> shadowRay = { si.sp.position, 0.001f, sample.direction, sample.distance - 0.001f };
@@ -90,7 +90,7 @@ namespace integrators {
                 }
 
                 // Next
-                let sample = shape.bsdf->sample(si, rng.next_float3());
+                let sample = shape.bsdf->sample(si, rng.next3());
                 if (sample.pdf <= 0.0f) break; // no valid direction
                 rs.weight *= sample.weight;
 

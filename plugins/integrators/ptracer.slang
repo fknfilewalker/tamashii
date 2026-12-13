@@ -11,13 +11,13 @@ namespace integrators {
         }
 
         [Differentiable]
-        public void sample(uint2 id, IScene<float> scene, inout IRandom rng) {
+        public void sample(uint2 id, IScene<float> scene, inout IRandom<float> rng) {
             if (scene.emitter_count <= 0 || scene.sensor_count <= 0) return;
             if (any(id >= scene.sensors[0].film().shape().xy)) return;
 
-            let emitter = scene.emitters[DiscreteDistribution::sample_evenly_spaced_range(0, scene.emitter_count - 1, rng.next_float())];
-            let uv_pos = rng.next_float3();
-            var rs = detach(emitter.sample_ray(uv_pos, rng.next_float2())); // light pose gradient via the first vertex
+            let emitter = scene.emitters[DiscreteDistribution::sample_evenly_spaced_range(0, scene.emitter_count - 1, rng.next())];
+            let uv_pos = rng.next3();
+            var rs = detach(emitter.sample_ray(uv_pos, rng.next2())); // light pose gradient via the first vertex
             rs.weight *= scene.emitter_count;
 
             uint32_t depth = 0;
@@ -39,7 +39,7 @@ namespace integrators {
                 [MaxIters(10)]
                 for (int i = 0; i < scene.sensor_count; i++) {
                     let sensor = scene.sensors[i];
-                    let ls = sensor.sample_lens(si, rng.next_float3());
+                    let ls = sensor.sample_lens(si, rng.next3());
                     if (ls.valid) {
                         // Ray<float> visibilityRay = { si.sp.position, ray.tmin, ls.direction, ls.distance - 0.001f };
                         // if (scene.unoccluded(visibilityRay)) {
@@ -76,11 +76,11 @@ namespace integrators {
                 // Russian Roulette Path Termination
                 if (rr_depth > 0 && depth > rr_depth) {
                     const float p = min(max(rs.weight), 0.95f);
-                    if (rng.next_float() >= p || p == 0.0f) break;
+                    if (rng.next() >= p || p == 0.0f) break;
                     rs.weight /= p; // pdf
                 }
 
-                let sample = shape.bsdf->sample(si, rng.next_float3());
+                let sample = shape.bsdf->sample(si, rng.next3());
                 if (sample.pdf <= 0.0f) break; // no valid direction
                 rs.weight *= sample.weight * shading_normal_correction(si, sample.wo);
 
@@ -100,7 +100,7 @@ namespace integrators {
             for (int i = 0; i < scene.sensor_count; i++) {
                 let sensor = scene.sensors[i];
                 if (any(id >= sensor.film().shape().xy)) continue;
-                let cs = sensor.sample_ray(rng.next_float2(), Coord(id));
+                let cs = sensor.sample_ray(rng.next2(), Coord(id));
                 HitInfo hit = scene.intersect(cs.ray, RAY_FLAG_NONE, HitMask::all);
                 var radiance = Spectrum<float>(0);
                 if (hit.instance.is_none()) {

@@ -18,10 +18,10 @@ namespace integrators {
         }
 
         [TreatAsDifferentiable]
-        public void sample(uint2 id, IScene<float> scene, inout IRandom rng) {
+        public void sample(uint2 id, IScene<float> scene, inout IRandom<float> rng) {
             let camera = (scene.sensors[0] as sensors::Perspective<float>).value;
             if (any(id >= camera.film().shape().xy)) return;
-            var rs = camera.sample_ray(rng.next_float2(), Coord(id));
+            var rs = camera.sample_ray(rng.next2(), Coord(id));
 
             HitInfo hit = scene.intersect(rs.ray, RAY_FLAG_NONE, HitMask::all);
             if (hit.instance.is_none()) {
@@ -54,7 +54,7 @@ namespace integrators {
                         if (shape.film) rs.weight *= shape.load(rs.ray, hit.primitive, si.sp.attribute).xyz;
                         break;
                     case Mode::Primitives:
-                        let h = random::TEA::hash(hit.instance.index(), hit.primitive);
+                        let h = random::TEA<float>::hash(hit.instance.index(), hit.primitive);
                         let hue = float(uint(h & 0xFFFFu)) / 65535.0f;
                         let rawSat = float(uint((h >> 16) & 0xFFu)) / 255.0f;
                         let rawVal = float(uint((h >> 24) & 0xFFu)) / 255.0f;
@@ -62,7 +62,7 @@ namespace integrators {
                         break;
                 }
             }   
-            camera.film().add(float4(post::dither<float>(rs.weight, 0.3, rng.next_float()), 1), int4(id, 0, 0));
+            camera.film().add(float4(post::dither<float>(rs.weight, 0.3, rng.next()), 1), int4(id, 0, 0));
         }
     };
 };

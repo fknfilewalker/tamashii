@@ -78,12 +78,12 @@ public struct RayQueryScene<Real : atomicable_floating_point> : IScene<Real> {
 
 [anyValueSize(settings::integrator_interface_size)]
 public dyn interface IIntegrator {
-    [Differentiable] public void sample(uint2 id, IScene<float> scene, inout IRandom rng);
+    [Differentiable] public void sample(uint2 id, IScene<float> scene, inout IRandom<float> rng);
 };
 
 namespace integrators {
     [Differentiable]
-    public void sample(IIntegrator integrator, uint2 id, IScene<float> scene, inout IRandom rng) {
+    public void sample(IIntegrator integrator, uint2 id, IScene<float> scene, inout IRandom<float> rng) {
         integrator.sample(id, scene, rng);
     }
 }

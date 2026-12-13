@@ -1,17 +1,33 @@
 implementing tamashii;
 
 [anyValueSize(16)]
-public dyn interface IRandom {
+public dyn interface IRandom<Real : floating_point> {
 
     [mutating] public uint32_t next_uint();
 
-    [mutating] public float next_float();
-    [mutating] public f32v2 next_float2();
-    [mutating] public f32v3 next_float3();
-    [mutating] public f32v4 next_float4();
+    // uniform on [0, 1)
+    [mutating] public Real next();
+    [mutating] public v2<Real> next2();
+    [mutating] public v3<Real> next3();
+    [mutating] public v4<Real> next4();
 };
 
 namespace random {
+    // Uniform Real on [0, 1) from the generator's next draws (one, or two for double).
+    // Trick from MTGP: fill the mantissa of a number in [1, 2) and subtract 1, so the
+    // result keeps the full precision of Real and never rounds up to 1.
+    Real uniform<Real : floating_point, R : IRandom<Real>>(inout R rng) {
+        if (__type_equals<Real, double>()) {
+            const uint64_t hi = rng.next_uint();
+            const uint64_t lo = rng.next_uint();
+            return floatCast<Real>(bit_cast<double>((hi << 20ULL) | (lo >> 12ULL) | 0x3ff0000000000000ULL) - 1.0);
+        }
+        if (__type_equals<Real, half>()) {
+            return floatCast<Real>(bit_cast<half>(uint16_t((rng.next_uint() >> 22u) | 0x3c00u)) - half(1));
+        }
+        return floatCast<Real>(bit_cast<float>((rng.next_uint() >> 9u) | 0x3f800000u) - 1.0f);
+    }
+
     // Simple Random
     // Based on http://byteblacksmith.com/improvements-to-the-canonical-one-liner-glsl-rand-for-opengl-es-2-0/
     //float simple(const v2<float> uv) {
@@ -44,7 +60,7 @@ namespace random {
 
     // Tiny Encryption Algorithm
     // https://en.wikipedia.org/wiki/Tiny_Encryption_Algorithm
-    public struct TEA : IRandom {
+    public struct TEA<Real : floating_point> : IRandom<Real> {
         uint32_t seed;
 
         public static uint64_t hash(uint32_t v0, uint32_t v1) {
@@ -66,18 +82,16 @@ namespace random {
         }
 
         // https://www.unf.edu/~cwinton/html/cop4300/s09/class.notes/LCGinfo.pdf
-        // Generate a random unsigned int in [0, 2^24) given the previous RNG state
+        // Generate a random unsigned int given the previous RNG state
+        // using the Numerical Recipes linear congruential generator (lcg)
         [mutating] public uint32_t next_uint() {
             return (seed = 1664525u * seed + 1013904223u);
         }
-        // Generate a random float in [0, 1) given the previous RNG state
-        // using the Numerical Recipes linear congruential generator (lcg)
-        [mutating] public float next_float() {
-            return bit_cast<float>((next_uint() >> 9u) | 0x3f800000u) - 1.0f;
-        }
-        [mutating] public f32v2 next_float2() { return f32v2(next_float(), next_float()); }
-        [mutating] public f32v3 next_float3() { return f32v3(next_float(), next_float(), next_float()); }
-        [mutating] public f32v4 next_float4() { return f32v4(next_float(), next_float(), next_float(), next_float()); }
+
+        [mutating] public Real next() { return uniform<Real>(this); }
+        [mutating] public v2<Real> next2() { return v2<Real>(next(), next()); }
+        [mutating] public v3<Real> next3() { return v3<Real>(next(), next(), next()); }
+        [mutating] public v4<Real> next4() { return v4<Real>(next(), next(), next(), next()); }
     };
 
     /*
@@ -102,7 +116,7 @@ namespace random {
      *
      *       http://www.pcg-random.org
      */
-    public struct PCG32 : IRandom {
+    public struct PCG32<Real : floating_point> : IRandom<Real> {
         uint64_t state;
         uint64_t inc;
 
@@ -129,28 +143,10 @@ namespace random {
             return (xorshifted >> rot) | (xorshifted << ((~rot + 1u) & 31u));
         }
 
-        // Generate a single precision floating point value on the interval [0, 1)
-        [mutating] public float next_float() {
-            // Trick from MTGP: generate an uniformly distributed
-            // double precision number in [1,2) and subtract 1.
-            return bit_cast<float>((next_uint() >> 9u) | 0x3f800000u) - 1.0f;
-        }
-
-        [mutating] public f32v2 next_float2() { return f32v2(next_float(), next_float()); }
-        [mutating] public f32v3 next_float3() { return f32v3(next_float(), next_float(), next_float()); }
-        [mutating] public f32v4 next_float4() { return f32v4(next_float(), next_float(), next_float(), next_float()); }
-
-        // Generate a double precision floating point value on the interval [0, 1)
-        [mutating] public double next_double() {
-            // Trick from MTGP: generate an uniformly distributed
-            // double precision number in [1,2) and subtract 1.
-            const uint64_t u = (uint64_t(next_uint()) << 20ULL) | (uint64_t(next_uint()) >> 12ULL) | 0x3ff0000000000000ULL;
-            return bit_cast<double>(u) - 1.0;
-        }
-
-        [mutating] public f64v2 next_double2() { return f64v2(next_double(), next_double()); }
-        [mutating] public f64v3 next_double3() { return f64v3(next_double(), next_double(), next_double()); }
-        [mutating] public f64v4 next_double4() { return f64v4(next_double(), next_double(), next_double(), next_double()); }
+        [mutating] public Real next() { return uniform<Real>(this); }
+        [mutating] public v2<Real> next2() { return v2<Real>(next(), next()); }
+        [mutating] public v3<Real> next3() { return v3<Real>(next(), next(), next()); }
+        [mutating] public v4<Real> next4() { return v4<Real>(next(), next(), next(), next()); }
     };
 
     // https://stegu.github.io/webgl-noise/webdemo/

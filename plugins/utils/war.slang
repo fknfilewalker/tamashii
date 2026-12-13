@@ -61,16 +61,16 @@ namespace war {
     }
 
     void sample_auxiliary_stream<uint WarpAuxSampleCount>(
-        no_diff IRandom rng,
+        no_diff IRandom<float> rng,
         no_diff uint stream,
         out float2 auxSamples[WarpAuxSampleCount])
     {
         // Fork a deterministic substream without advancing the path sampler.
-        IRandom seedRng = rng;
-        uint64_t auxSeed = random::TEA::hash(
+        IRandom<float> seedRng = rng;
+        uint64_t auxSeed = random::TEA<float>::hash(
             seedRng.next_uint() ^ (0xa511e9b3u + stream * 0x9e3779b9u),
             seedRng.next_uint() ^ (0x63d83595u + stream * 0x85ebca6bu));
-        IRandom auxRng = random::PCG32(
+        IRandom<float> auxRng = random::PCG32<float>(
             auxSeed,
             auxSeed ^ 0x9e3779b97f4a7c15ULL ^ uint64_t(stream));
 
@@ -80,7 +80,7 @@ namespace war {
             if ((i & 1u) != 0u)
                 auxSamples[i] = auxSamples[i - 1u];
             else
-                auxSamples[i] = auxRng.next_float2();
+                auxSamples[i] = auxRng.next2();
         }
     }
 
@@ -250,7 +250,7 @@ namespace war {
     void handle_intersection_discontinuity(
         no_diff IScene<float> scene,
         inout RaySample<float> rs,
-        no_diff IRandom rng,
+        no_diff IRandom<float> rng,
         no_diff uint depth,
         no_diff bool rayDelta)
     {}
@@ -259,7 +259,7 @@ namespace war {
     void sub_handle_intersection_discontinuity(
         no_diff IScene<float> scene,
         inout RaySample<float> rs,
-        no_diff IRandom rng,
+        no_diff IRandom<float> rng,
         no_diff uint depth,
         no_diff bool rayDelta)
     {
