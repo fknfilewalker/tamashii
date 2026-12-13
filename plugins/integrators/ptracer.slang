@@ -12,10 +12,12 @@ namespace integrators {
 
         [Differentiable]
         public void sample(uint2 id, IScene<float> scene, inout IRandom rng) {
-            if (scene.emitter_count <= 0) return;
+            if (scene.emitter_count <= 0 || scene.sensor_count <= 0) return;
+            if (any(id >= scene.sensors[0].film().shape().xy)) return;
 
             let emitter = scene.emitters[DiscreteDistribution::sample_evenly_spaced_range(0, scene.emitter_count - 1, rng.next_float())];
-            var rs = emitter.sample_ray(rng.next_float3(), rng.next_float2());
+            let uv_pos = rng.next_float3();
+            var rs = detach(emitter.sample_ray(uv_pos, rng.next_float2())); // light pose gradient via the first vertex
             rs.weight *= scene.emitter_count;
 
             uint32_t depth = 0;
@@ -25,6 +27,13 @@ namespace integrators {
                 if (hit.instance.is_none()) break;
                 IShape<float> shape = scene.shapes[hit.instance.index()];
                 SurfaceInteraction<float> si = shape.surface_interaction(rs.ray, hit.primitive, hit.attribute);
+                if (any(si.sp.emission > 0.0f)) break; // emitters absorb
+
+                // Emitter term: value 1, derivative wrt. the light's pose
+                if (depth == 1) {
+                    let w = emitters::evaluate_direction(emitter, si, uv_pos);
+                    rs.weight *= select(w > 0.0f, w / detach(w), float3(1.0f));
+                }
 
                 // Connect to sensor
                 [MaxIters(10)]
@@ -85,6 +94,22 @@ namespace integrators {
 
                 if (max_depth > 0 && depth >= max_depth) break;
             };
+
+            // Directly visible emitters: one camera ray per pixel
+            [MaxIters(10)]
+            for (int i = 0; i < scene.sensor_count; i++) {
+                let sensor = scene.sensors[i];
+                if (any(id >= sensor.film().shape().xy)) continue;
+                let cs = sensor.sample_ray(rng.next_float2(), Coord(id));
+                HitInfo hit = scene.intersect(cs.ray, RAY_FLAG_NONE, HitMask::all);
+                var radiance = Spectrum<float>(0);
+                if (hit.instance.is_none()) {
+                    if (scene.environment_emitter) radiance = scene.environment_emitter.evaluate_hit(cs.ray, hit);
+                } else {
+                    radiance = scene.shapes[hit.instance.index()].surface_interaction(cs.ray, hit.primitive, hit.attribute).sp.emission;
+                }
+                if (any(radiance > 0.0f)) sensor.film().atomic_add(float4(cs.weight * radiance, 0.0f), int4(id, 0, 0));
+            }
         }
     };
 };
