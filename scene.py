@@ -262,7 +262,7 @@ class Scene():
                         if id == '':
                             id = filename
                         mesh = shapes.Mesh.from_file(name=id, file=directory / filename, bsdf=bsdf_idx, to_world=parse_transform(child))
-                        mesh.emission = emission
+                        mesh.emission = core.Texture(emission)
                         face_normals = child.find("boolean[@name='face_normals']")
                         if face_normals is not None and resolve(face_normals.get('value', 'false')).lower() == 'true':
                             mesh.normals = np.zeros(0, dtype=np.float32)  # flat shading from the geometric normal
@@ -272,7 +272,7 @@ class Scene():
                     if stype == 'rectangle':
                         # Mitsuba rectangle is in XY plane ([-1,1]x[-1,1]), renderer rectangle is in XZ plane ([-0.5,0.5]x[-0.5,0.5])
                         # Rotate 90° around X to convert XY→XZ, scale by 2 to match Mitsuba's [-1,1] range
-                        shape_list.append(shapes.Rectangle(name=id, emission=emission, scale=spy.float2(2), bsdf=bsdf_idx, to_world=core.Transform().multiply(parse_transform(child)).rotate(spy.math.quat_from_angle_axis(spy.math.radians(90), spy.float3(1,0,0)))))
+                        shape_list.append(shapes.Rectangle(name=id, emission=core.Texture(emission), scale=spy.float2(2), bsdf=bsdf_idx, to_world=core.Transform().multiply(parse_transform(child)).rotate(spy.math.quat_from_angle_axis(spy.math.radians(90), spy.float3(1,0,0)))))
                     if spy.math.any(spy.math.gt(emission, spy.float3(0))):
                         emitter_list.append(emitters.Area(name=id, shape=len(shape_list)-1))
 
@@ -557,7 +557,7 @@ class Scene():
             shapes.Mesh(bsdf=_bsdfs.address_of(0), vertices=np.array([0.0, 1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 0.0, 1.0], dtype=np.float32), indices=np.array([0, 1, 2], dtype=np.uint32)),
             shapes.Mesh.from_file(bsdf=_bsdfs.address_of(1), file="_cache/mitsuba_scenes/scenes/meshes/bunny.ply", to_world=core.Transform().translate([0.0, -0.3, -2.0])),
             shapes.Mesh.from_file(bsdf=_bsdfs.address_of(0), file="_cache/mitsuba_scenes/scenes/meshes/sphere.obj", to_world=core.Transform().scale([0.1, 0.1, 0.1])),
-            shapes.Sphere(bsdf=_bsdfs.address_of(0), radius=0.2, emission=spy.float3(40)),
+            shapes.Sphere(bsdf=_bsdfs.address_of(0), radius=0.2, emission=core.Texture(spy.float3(40))),
             shapes.Rectangle(name="rect", bsdf=_bsdfs.address_of(0), to_world=core.Transform().translate([0.0, -1.0, 0.0])),
         ])
         _shapes.upload()
@@ -597,7 +597,7 @@ class Scene():
         _shapes = core.ResourceBuffer[shapes.Shape](program, [
             shapes.Mesh(name="floor", bsdf=_bsdfs.address_of(0), vertices=np.array([10.0, 0.0, -10.0, -10.0, 0.0, -10.0, -10.0, 0.0, 10.0, 10.0, 0.0, 10.0], dtype=np.float32), indices=np.array([0, 1, 2, 0, 2, 3], dtype=np.uint32)),
             shapes.Mesh(name="blocker", bsdf=_bsdfs.address_of(0), vertices=np.array([1.5, 1.0, -1.5, -1.5, 1.0, -1.5, -1.5, 1.0, 1.5], dtype=np.float32), indices=np.array([0, 1, 2], dtype=np.uint32)),
-            shapes.Mesh(name="light", bsdf=_bsdfs.address_of(0), emission=spy.float3(1.0), vertices=np.array([1.0, 2.0, -1.0, 1.0, 2.0, 1.0, -1.0, 2.0, 1.0, -1.0, 2.0, -1.0], dtype=np.float32), indices=np.array([0, 1, 2, 0, 2, 3], dtype=np.uint32)),
+            shapes.Mesh(name="light", bsdf=_bsdfs.address_of(0), emission=core.Texture(spy.float3(1.0)), vertices=np.array([1.0, 2.0, -1.0, 1.0, 2.0, 1.0, -1.0, 2.0, 1.0, -1.0, 2.0, -1.0], dtype=np.float32), indices=np.array([0, 1, 2, 0, 2, 3], dtype=np.uint32)),
         ])
         _shapes.upload()
 
@@ -699,7 +699,7 @@ class Scene():
                 82.0, 0.0, 225.0, 82.0, 165.0, 225.0, 130.0, 165.0, 65.0, 130.0, 0.0, 65.0,
                 240.0, 0.0, 272.0, 240.0, 165.0, 272.0, 82.0, 165.0, 225.0, 82.0, 0.0, 225.0,
                 ], dtype=np.float32), indices=np.array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15, 16, 17, 18, 16, 18, 19], dtype=np.uint32)),
-            shapes.Mesh(name="Light", bsdf=_bsdfs.address_of(0), emission=spy.float3(5.0), vertices=np.array([343.0, 548.7, 227.0, 343.0, 548.7, 332.0, 213.0, 548.7, 332.0, 213.0, 548.7, 227.0], dtype=np.float32), indices=np.array([0, 1, 2, 0, 2, 3], dtype=np.uint32)),
+            shapes.Mesh(name="Light", bsdf=_bsdfs.address_of(0), emission=core.Texture(spy.float3(5.0)), vertices=np.array([343.0, 548.7, 227.0, 343.0, 548.7, 332.0, 213.0, 548.7, 332.0, 213.0, 548.7, 227.0], dtype=np.float32), indices=np.array([0, 1, 2, 0, 2, 3], dtype=np.uint32)),
         ])
         _shapes.upload()
 

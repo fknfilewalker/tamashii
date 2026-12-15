@@ -6,14 +6,14 @@ namespace shapes {
         public AABB<Real> aabb;
         public IBsdf<Real>* bsdf;
         public IFilm<Real, 4>* film;
-        public Spectrum<Real> emission;
+        public Texture<Spectrum<Real>> emission;
 
         __init(v2<Real> scale = v2<Real>(Real(1))) {
             this.to_world = DiffTensor<m4x4<Real>, 1>();
             this.aabb = AABB<Real>(v3<Real>(Real(-0.5), Real(0), Real(-0.5)), v3<Real>(Real(0.5), Real(0), Real(0.5)));
             this.bsdf = nullptr;
             this.film = nullptr;
-            this.emission = Spectrum<Real>(Real(0));
+            this.emission = Texture<Spectrum<Real>>(Spectrum<Real>(Real(0)));
         }
 
         public uint primitive_count() { return 2; }
@@ -34,9 +34,9 @@ namespace shapes {
             sp.frame = Frame<Real>(normal);
             sp.geometric_normal = v3<Real>(Real(0), Real(0), Real(1));
             sp.area = area(transform.forward);
-            sp.uv = attribute;
+            sp.uv = offset + Real(0.5);  // from the position: primitive 1 mirrors its attribute
             sp.attribute = attribute;
-            sp.emission = emission;
+            sp.emission = emission.sample(sp.uv);
             sp.primitive = 0;
             return sp;
         }
@@ -75,7 +75,7 @@ namespace shapes {
 
             Real x = dot(hit_pos - pos, tangent);
             Real y = dot(hit_pos - pos, bitangent);
-            v2<Real> attribute = v2<Real>(x + Real(0.5), y + Real(0.5));
+            v2<Real> attribute = v2<Real>(y + Real(0.5), x + Real(0.5));  // surface_point puts attribute.x on z
             if (primitive == 1) attribute = v2<Real>(Real(1) - attribute.x, Real(1) - attribute.y);
             if (attach_to_geometry) attribute = detach(attribute);
             return _surface_interaction(ray, primitive, attribute, transform);
@@ -85,7 +85,7 @@ namespace shapes {
             SurfaceSample<Real> ss;
             ss.sp = surface_point(0, uv.xy, transform);
             ss.delta = false;
-            ss.pdf = Real(1) / ss.sp.area;
+            ss.pdf = Real(1) / (Real(primitive_count()) * ss.sp.area);  // uv covers both triangles, sp.area is one
             return ss;
         }
 

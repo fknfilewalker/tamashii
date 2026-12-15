@@ -90,7 +90,7 @@ namespace shapes {
         public AABB<Real> aabb;
         public Ptr<IBsdf<Real>> bsdf;
         public IFilm<Real, 4>* film;
-        public Spectrum<Real> emission;
+        public Texture<Spectrum<Real>> emission;
         public no_diff DiffTensor<v3<Real>, 1> positions;
         public no_diff Tensor<v3<Real>, 1> normals;
         public no_diff Tensor<v2<Real>, 1> texcoords_0;
@@ -102,7 +102,7 @@ namespace shapes {
             this.to_world = DiffTensor<m4x4<Real>, 1>();
             this.bsdf = nullptr;
             this.film = nullptr;
-            this.emission = Spectrum<Real>(Real(0), Real(0), Real(0));
+            this.emission = Texture<Spectrum<Real>>(Spectrum<Real>(Real(0)));
             this.positions = DiffTensor<v3<Real>, 1>();
             this.normals = Tensor<v3<Real>, 1>();
             this.texcoords_0 = Tensor<v2<Real>, 1>();
@@ -203,7 +203,7 @@ namespace shapes {
             sp.uv = v2<Real>(Real(0), Real(0));
             if (has_texcoords())
                 sp.uv = interpolate(texcoords_0[{indices.x}], texcoords_0[{indices.y}], texcoords_0[{indices.z}], attribute);
-            sp.emission = emission;
+            sp.emission = emission.sample(sp.uv);
             sp.primitive = primitive;
             sp.attribute = attribute;
             return sp;

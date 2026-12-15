@@ -48,7 +48,7 @@ namespace integrators {
                         rs.weight *= si.sp.frame.normal() * 0.5f + 0.5f;
                         break;
                     case Mode::Emittance:
-                        rs.weight *= shape.emission;
+                        rs.weight *= si.sp.emission;
                         break;
                     case Mode::Film:
                         if (shape.film) rs.weight *= shape.load(rs.ray, hit.primitive, si.sp.attribute).xyz;

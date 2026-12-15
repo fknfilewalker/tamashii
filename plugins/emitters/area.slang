@@ -17,7 +17,7 @@ namespace emitters {
         [Differentiable] public RaySample<Real> sample_ray(v3<Real> uv_pos, v2<Real> uv_dir) {
             SurfaceSample<Real> ss = shape->sample_surface(uv_pos);
             v3<Real> wo = warp::square_to_cosine_hemisphere<Real>(uv_dir);
-            let weight = shape->emission * constants<Real>::pi / ss.pdf;
+            let weight = ss.sp.emission * constants<Real>::pi / ss.pdf;
             return { Ray<Real>(ss.sp.position, ss.sp.frame.to_world(wo)), weight };
         }
 

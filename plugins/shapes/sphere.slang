@@ -6,14 +6,14 @@ namespace shapes {
         public AABB<Real> aabb;
         public IBsdf<Real> *bsdf;
         public IFilm<Real, 4>* film;
-        public Spectrum<Real> emission;
+        public Texture<Spectrum<Real>> emission;
 
         __init(Real radius = Real(0.5)) {
             this.to_world = DiffTensor<m4x4<Real>, 1>();
             this.aabb = AABB<Real>(v3<Real>(Real(-0.5)), v3<Real>(Real(0.5)));
             this.bsdf = nullptr;
             this.film = nullptr;
-            this.emission = Spectrum<Real>(Real(0));
+            this.emission = Texture<Spectrum<Real>>(Spectrum<Real>(Real(0)));
         }
 
         public uint primitive_count() { return 1; }
@@ -29,7 +29,7 @@ namespace shapes {
             sp.geometric_normal = v3<Real>(Real(0), Real(0), Real(1));
             sp.uv = attribute;
             sp.attribute = attribute;
-            sp.emission = emission;
+            sp.emission = emission.sample(sp.uv);
             sp.area = constants<Real>::four_pi * _radius * _radius;
             sp.primitive = 0;
             return sp;
@@ -111,7 +111,9 @@ namespace shapes {
             ds.sp.area = constants<Real>::four_pi * _radius * _radius;
             ds.pdf = warp::square_to_uniform_cone_pdf<false>(ds.direction, cosTheta);
             ds.delta = false;
-            ds.sp.emission = emission;
+            ds.sp.uv = warp::uniform_sphere_to_square(sp_normal);  // as surface_point maps it
+            ds.sp.attribute = ds.sp.uv;
+            ds.sp.emission = emission.sample(ds.sp.uv);
             return ds;
         }
 

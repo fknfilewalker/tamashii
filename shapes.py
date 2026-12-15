@@ -32,7 +32,7 @@ class Shape(core.Interface):
     blas: spy.AccelerationStructure | None = None
     mask: int = 0xFF
     bsdf: int
-    emission: 'spy.float3param'
+    emission: core.Texture[spy.float3]  # radiance
     to_world: 'spy.float4x4'
     to_world_tensor: spy.Tensor | None = None
 
@@ -48,7 +48,7 @@ class Rectangle(Shape):
     def __init__(self, 
                  bsdf: int, 
                  scale: 'spy.float2param'=spy.float2(1.0),
-                 emission: 'spy.float3param'=spy.float3(0.0), 
+                 emission: core.Texture[spy.float3]=core.Texture(spy.float3(0.0)), 
                  to_world: core.Transform=core.Transform(), 
                  mask: int=0xFF,
                  name: str=""):
@@ -62,7 +62,7 @@ class Rectangle(Shape):
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         cursor.bsdf = self.bsdf
         cursor.film = self.film
-        cursor.emission = self.emission
+        self.emission.set(cursor.emission)
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
         bounds = self.local_bounds()
         cursor.aabb.min, cursor.aabb.max = bounds.min, bounds.max
@@ -78,7 +78,7 @@ class Sphere(Shape):
     def __init__(self, 
                  bsdf: int, 
                  radius: float=0.5, 
-                 emission: 'spy.float3param'=spy.float3(0.0), 
+                 emission: core.Texture[spy.float3]=core.Texture(spy.float3(0.0)), 
                  to_world: core.Transform=core.Transform(), 
                  mask: int=0xFF,
                  name: str=""):
@@ -91,7 +91,7 @@ class Sphere(Shape):
 
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         cursor.bsdf = self.bsdf
-        cursor.emission = self.emission
+        self.emission.set(cursor.emission)
         cursor.film = self.film
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
         bounds = self.local_bounds()
@@ -112,7 +112,7 @@ class Mesh(Shape):
                  normals: npt.NDArray[np.uint32]=np.array([], dtype=np.uint32),
                  texcoords: npt.NDArray[np.uint32]=np.array([], dtype=np.uint32),
                  colors: npt.NDArray[np.float32]=np.array([], dtype=np.float32),
-                 emission: 'spy.float3param'=spy.float3(0.0), 
+                 emission: core.Texture[spy.float3]=core.Texture(spy.float3(0.0)), 
                  to_world: core.Transform=core.Transform(), 
                  mask: int=0xFF,
                  name: str=""):
@@ -341,7 +341,7 @@ class Mesh(Shape):
         cursor.bsdf = self.bsdf
         cursor.film = self.film
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
-        cursor.emission = self.emission
+        self.emission.set(cursor.emission)
         # cursor.colors = 0
         self.positions = core.upload_tensor(program, cursor, "positions", self.positions, self.vertices.reshape(-1, 3), "float3")
         self.ibuffer = core.upload_tensor(program, cursor, "indices", self.ibuffer, self.indices.reshape(-1, 3), "uint3")
@@ -370,7 +370,7 @@ class Instance(Shape):
     def __init__(self,
                  shape: Shape,
                  bsdf: int | None=None,
-                 emission: 'spy.float3param | None'=None,
+                 emission: core.Texture[spy.float3] | None=None,
                  to_world: core.Transform | None=None,
                  mask: int | None=None,
                  name: str=""):
@@ -387,7 +387,7 @@ class Instance(Shape):
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         self.shape.write(program, cursor)
         cursor.bsdf = self.bsdf
-        cursor.emission = self.emission
+        self.emission.set(cursor.emission)
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
 
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
