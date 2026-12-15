@@ -47,6 +47,10 @@ namespace emitters {
     public Spectrum<Real> evaluate_direction<Real : atomicable_floating_point>(no_diff HosekWilkie<Real> emitter, no_diff SurfaceInteraction<Real> si, no_diff v3<Real> uv) {
         return emitter.evaluate_direction(si, uv);
     }
+    [Differentiable]
+    public Spectrum<Real> evaluate_direction<Real : atomicable_floating_point>(no_diff Directional<Real> emitter, no_diff SurfaceInteraction<Real> si, no_diff v3<Real> uv) {
+        return emitter.evaluate_direction(si, uv);
+    }
 
     /* `d` lands on to_world's gradient tensor -- for an area light, on the shape's. */
     public void evaluate_direction_bwd<Real : atomicable_floating_point>(IEmitter<Real> *emitter, SurfaceInteraction<Real> si, v3<Real> uv, Spectrum<Real>.Differential d) {
@@ -55,5 +59,6 @@ namespace emitters {
         else if (let point = e as Point<Real>) __bwd_diff(evaluate_direction)(point, si, uv, d);
         else if (let constant = e as Constant<Real>) __bwd_diff(evaluate_direction)(constant, si, uv, d);
         else if (let hosek = e as HosekWilkie<Real>) __bwd_diff(evaluate_direction)(hosek, si, uv, d);
+        else if (let directional = e as Directional<Real>) __bwd_diff(evaluate_direction)(directional, si, uv, d);
     }
 }

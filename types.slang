@@ -729,6 +729,24 @@ public struct constants<Real : floating_point> {
 };
 
 
+public struct BoundingSphere<Real : floating_point> {
+    public v3<Real> center;
+    public Real radius;
+
+    // area of the sphere's projected disk
+    public Real cross_section() {
+        return constants<Real>::pi * radius * radius;
+    }
+
+    // ray coming from `direction`, from a uniform point on the tangent disk on that side,
+    // across the whole sphere
+    public Ray<Real> sample_tangent_disk_ray(v3<Real> direction, v2<Real> uv) {
+        let disk = warp::square_to_uniform_disk_concentric<Real>(uv) * radius;
+        let origin = center + direction * radius + Frame<Real>(direction).to_world(v3<Real>(disk, Real(0)));
+        return Ray<Real>(origin, Real(0.01), -direction, Real(2) * radius);
+    }
+};
+
 public struct AABB<Real : floating_point> {
     public v3<Real> min;
     public v3<Real> max;

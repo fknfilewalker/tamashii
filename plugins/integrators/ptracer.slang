@@ -55,6 +55,9 @@ namespace integrators {
                         let sensor_origin = detach(si.sp.position + ls.direction * ls.distance);
                         Ray<float> sensor_ray = Ray<float>(sensor_origin, rs.ray.tmin, -fixed_sensor_direction, ls.distance + 0.001f);
                         let sensor_target_si = shape.surface_intersection(sensor_ray, hit.primitive, false);
+                        // The camera ray can meet the primitive before si (a sphere's near side hides its far
+                        // side): si is then hidden, and the connection below would land on the nearer point.
+                        if (length(detach(sensor_target_si.sp.position - si.sp.position)) > 1e-3f * detach(ls.distance)) continue;
                         let light_to_sensor = sensor_target_si.sp.position - rs.ray.origin;
                         Ray<float> connection_ray = Ray<float>(rs.ray.origin, rs.ray.tmin, normalize(light_to_sensor), length(light_to_sensor) + 0.001f);
                         let sensor_si = shape.surface_intersection(connection_ray, hit.primitive, false);

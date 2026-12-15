@@ -64,6 +64,7 @@ __include "emitters/point.slang";
 __include "emitters/area.slang";
 __include "emitters/constant.slang";
 __include "emitters/hosek_wilkie.slang";
+__include "emitters/directional.slang";
 
 __include "sensor.slang";
 __include "sensors/perspective.slang";

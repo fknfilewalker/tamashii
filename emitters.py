@@ -8,6 +8,14 @@ class Emitter(core.Interface):
     to_world: 'spy.float4x4'
     to_world_tensor: spy.Tensor | None = None
 
+class Infinite(Emitter):
+    """A light at infinity."""
+    bounds: 'spy.float4' = spy.float4(0.0)  # center xyz, radius w
+
+    def write_bounds(self, cursor: spy.BufferElementCursor | spy.ShaderCursor):
+        cursor.bounds.center = self.bounds.xyz
+        cursor.bounds.radius = self.bounds.w
+
 class Point(Emitter):
 
     @classmethod
@@ -152,23 +160,25 @@ class Area(Emitter):
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
         pass
     
-class Constant(Emitter):
+class Constant(Infinite):
 
     def __init__(self,
                  radiance: core.Texture[spy.float3]=core.Texture(spy.float3(1.0)),
+                 to_world: 'spy.float4x4param'=spy.float4x4().identity(),
                  name: str=""):
         self.name = name
-        self.to_world = spy.math.transpose(spy.float4x4().identity())
+        self.to_world = spy.math.transpose(to_world)
         self.radiance = radiance
 
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         self.radiance.set(cursor.radiance)
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
+        self.write_bounds(cursor)
 
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
         pass
 
-class HosekWilkie(Emitter):
+class HosekWilkie(Infinite):
     """Analytic sky from the Hosek-Wilkie model; the fit ships in the tables module.
 
     Zero below the horizon, no atmospheric transmittance. Once the sun sets the sky
@@ -278,8 +288,11 @@ class HosekWilkie(Emitter):
         dataset.channels = self.layout["channels"]
         dataset.data = core.set_tensor(dataset.data, self.data_tensor)
 
-        cursor.sun_direction = self.sun_direction
+        # the sky turns with to_world (row vectors, as on the GPU), so does the disc
+        sun = np.array([float(self.sun_direction[i]) for i in range(3)]) @ self.to_world.to_numpy()[:3, :3]
+        cursor.sun_direction = spy.float3(*(sun / np.linalg.norm(sun)))
         cursor.sun_cos_radius = self.sun_cos_radius
+        self.write_bounds(cursor)
         # the fit is held at sunset, but the disc has genuinely set
         up = self.elevation > 0.0
         cursor.sun_scale = self.sun_scale if up else 0.0
@@ -289,7 +302,52 @@ class HosekWilkie(Emitter):
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
         self.scale = cursor.scale
 
+class Directional(Infinite):
+    """Distant light along `direction` (e.g. the sun), `irradiance` on a surface facing it.
+    `angle` (apparent diameter, degrees) > 0 gives soft shadows. Emitter sampling only, so smooth
+    mirrors and glass do not show it. `position` only places it in the editor."""
+
+    def __init__(self,
+                 direction: 'spy.float3param'=spy.float3(0.0, -1.0, 0.0),
+                 irradiance: 'spy.float3param'=spy.float3(1.0),
+                 angle: float=0.0,
+                 position: 'spy.float3param'=spy.float3(0.0),
+                 name: str=""):
+        self.name = name
+        self.irradiance = irradiance
+        self.angle = angle
+        self.to_world = spy.math.transpose(core.Transform().translate(position))
+        self.direction = direction
+
+    @property
+    def direction(self) -> spy.float3:
+        """Direction the light travels (local +z)."""
+        return spy.math.normalize(self.to_world[2].xyz)  # to_world is stored transposed
+
+    @direction.setter
+    def direction(self, direction: 'spy.float3param'):
+        """Turns the light, keeping its place in the editor."""
+        z = np.array([float(direction[i]) for i in range(3)])
+        z /= np.linalg.norm(z)
+        x = np.cross([1.0, 0.0, 0.0] if abs(z[0]) < 0.9 else [0.0, 1.0, 0.0], z)
+        x /= np.linalg.norm(x)
+        m = np.eye(4)
+        m[:3, 0], m[:3, 1], m[:3, 2] = x, np.cross(z, x), z
+        m[:3, 3] = self.to_world.to_numpy()[3, :3]  # stored transposed: the translation is row 3
+        self.to_world = spy.math.transpose(spy.float4x4(m.astype(np.float32)))
+
+    def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
+        cursor.irradiance = self.irradiance
+        cursor.cos_radius = spy.math.cos(spy.math.radians(self.angle) * 0.5)
+        self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
+        self.write_bounds(cursor)
+
+    def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
+        self.irradiance = cursor.irradiance
+        self.to_world = core.download_transform(self.to_world_tensor)
+
 core.register_plugin(Point, "emitters::Point<float>")
 core.register_plugin(Area, "emitters::Area<float>")
 core.register_plugin(Constant, "emitters::Constant<float>")
 core.register_plugin(HosekWilkie, "emitters::HosekWilkie<float>")
+core.register_plugin(Directional, "emitters::Directional<float>")

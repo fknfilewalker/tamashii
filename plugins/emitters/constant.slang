@@ -4,10 +4,12 @@ namespace emitters {
     public struct Constant<Real : atomicable_floating_point> : IEmitter<Real>, IDifferentiable {
         public no_diff DiffTensor<m4x4<Real>, 1> to_world;
         public Texture<Spectrum<Real>> radiance;
+        public no_diff BoundingSphere<Real> bounds;  // the scene's, where light-tracing rays start
 
         public __init() {
             this.to_world = DiffTensor<m4x4<Real>, 1>();
             this.radiance = Texture<Spectrum<Real>>(Spectrum<Real>(Real(1.0)));
+            this.bounds = { v3<Real>(Real(0)), Real(0) };
         }
 
         [Differentiable] public v2<Real> uv_from_direction(v3<Real> dir) {
@@ -32,9 +34,10 @@ namespace emitters {
         }
 
         [Differentiable] public RaySample<Real> sample_ray(v3<Real> uv_pos, v2<Real> uv_dir) {
-            v3<Real> direction = warp::square_to_uniform_sphere<Real>(uv_dir);
-            let weight = radiance.sample(uv_from_direction(direction)) * constants<Real>::four_pi;
-            return { Ray<Real>(warp::square_to_uniform_hemisphere<Real>(uv_pos.xy) * Real(10000.0), direction), weight };
+            // uniform direction, from the disk across the bounding sphere
+            let to_light = warp::square_to_uniform_sphere<Real>(uv_dir);
+            let weight = radiance.sample(uv_from_direction(to_light)) * bounds.cross_section() * constants<Real>::four_pi;
+            return { no_diff bounds.sample_tangent_disk_ray(to_light, uv_pos.xy), weight };
         }
 
         [Differentiable] public Real pdf_direction(SurfaceInteraction<Real> si, DirectionSample<Real> ds) {

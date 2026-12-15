@@ -15,9 +15,11 @@ namespace emitters {
         public no_diff Real sun_select_pdf;     // probability of sampling the disc
         public no_diff Real sun_scale;          // disc brightness; zero switches it off
         public Real scale;
+        public no_diff BoundingSphere<Real> bounds;  // the scene's, where light-tracing rays start
 
         public __init() {
             this.to_world = DiffTensor<m4x4<Real>, 1>();
+            this.bounds = { v3<Real>(Real(0)), Real(0) };
             this.dataset = hosek_wilkie::Dataset();
             this.sun_direction = v3<Real>(Real(0), Real(1), Real(0));
             this.sun_cos_radius = Real(0.99999010);  // cos(0.51 degrees / 2)
@@ -90,9 +92,14 @@ namespace emitters {
         }
 
         [Differentiable] public RaySample<Real> sample_ray(v3<Real> uv_pos, v2<Real> uv_dir) {
-            let direction = warp::square_to_uniform_sphere<Real>(uv_dir);
-            let weight = radiance(direction) * constants<Real>::four_pi;
-            return { Ray<Real>(warp::square_to_uniform_hemisphere<Real>(uv_pos.xy) * Real(10000.0), direction), weight };
+            // sun cone or uniform direction (uv_pos.z picks), from the disk across the bounding sphere
+            let select = sun_scale > Real(0) ? sun_select_pdf : Real(0);
+            let to_light = uv_pos.z < select ? no_diff sample_sun_cone(uv_dir) : warp::square_to_uniform_sphere<Real>(uv_dir);
+            var pdf = (Real(1) - select) * constants<Real>::inv_four_pi;
+            if (dot(to_light, sun_direction) >= sun_cos_radius)
+                pdf += select / no_diff sun_solid_angle();
+            let weight = radiance(to_light) * bounds.cross_section() / pdf;
+            return { no_diff bounds.sample_tangent_disk_ray(to_light, uv_pos.xy), weight };
         }
 
         [Differentiable] public Real pdf_direction(SurfaceInteraction<Real> si, DirectionSample<Real> ds) {

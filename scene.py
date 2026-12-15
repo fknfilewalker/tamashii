@@ -29,17 +29,34 @@ class Scene():
         self.shapes: core.ResourceBuffer[shapes.Shape]
         self.emitters: core.ResourceBuffer[emitters.Emitter]
         self.acceleration_structure: shapes.AccelerationStructure
+        self._bounding_sphere: spy.float4 | None = None  # center, radius; None until fitted to the shapes
 
     def update_shapes(self):
         self.shapes.upload()
         self.acceleration_structure.update_blas(self.shapes.entries)
         self.acceleration_structure.update_tlas(self.shapes.entries)
+        self._bounding_sphere = None
 
     def update_as(self):
         self.acceleration_structure.update_blas(self.shapes.entries)
         self.acceleration_structure.update_tlas(self.shapes.entries)
+        self._bounding_sphere = None
+
+    def fit_lights(self):
+        """Gives the lights at infinity the shapes' bounding sphere, fitted again after the shapes change.
+        Every light holds the same float4, so a light that does not is new or stale."""
+        if self._bounding_sphere is None:
+            box = self.bounds() if len(self.shapes) else shapes.AABB(spy.float3(0.0), spy.float3(0.0))
+            lo, hi = np.array([box.min[i] for i in range(3)]), np.array([box.max[i] for i in range(3)])
+            self._bounding_sphere = spy.float4(*((lo + hi) * 0.5), max(float(np.linalg.norm(hi - lo)) * 0.5, 1e-3))
+        stale = [e for e in self.emitters.entries if isinstance(e, emitters.Infinite) and e.bounds is not self._bounding_sphere]
+        for light in stale:
+            light.bounds = self._bounding_sphere
+        if stale:
+            self.emitters.upload()
 
     def get(self):
+        self.fit_lights()
         return {
             "sensors": self.sensors.address_of(0),
             "as": self.acceleration_structure.tlas,
@@ -265,7 +282,17 @@ class Scene():
                     if etype == 'point':
                         color, intensity = Utils.radiance_to_color_intensity(parse_color(child.find("*[@name='intensity']")))
                         emitter_list.append(emitters.Point(name=id, color=color, profile=core.Texture[float](intensity), to_world=parse_transform(child)))
-                
+                    if etype == 'directional':  # delta light along `direction` or to_world's +z
+                        irradiance = child.find("*[@name='irradiance']")
+                        if (d := child.find("vector[@name='direction']")) is not None:
+                            direction = spy.float3(*vec3(d.get('value'))) if d.get('value') is not None \
+                                else spy.float3(*[float(resolve(d.get(a, '0'))) for a in 'xyz'])
+                        else:
+                            m = parse_transform(child)
+                            direction = spy.float3(m[0][2], m[1][2], m[2][2])
+                        emitter_list.append(emitters.Directional(name=id, direction=direction,
+                                                                 irradiance=parse_color(irradiance) if irradiance is not None else spy.float3(1.0)))
+
                 if child.tag == 'sensor':
                     stype = child.get('type')
                     id = child.get('id', '')
@@ -620,7 +647,7 @@ class Scene():
         ])
         _shapes.upload()
 
-        _sky = emitters.HosekWilkie(turbidity=turbidity, scale=scale, name="sky")
+        _sky = emitters.HosekWilkie(turbidity=turbidity, scale=scale, name="sky", to_world=core.Transform().translate([0.0, 2.4, 0.0]))
         _sky.configure_from_time(latitude, longitude, timezone, *date, hour)
         _emitters = core.ResourceBuffer[emitters.Emitter](program, [_sky])
         _emitters.upload()
