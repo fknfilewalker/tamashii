@@ -75,8 +75,14 @@ class Scene():
         return result
 
     @staticmethod
-    def from_file(program: spy.ShaderProgram, file: str | pathlib.Path) -> "Scene":
+    def from_file(program: spy.ShaderProgram, file: str | pathlib.Path, max_texture_size: int = 0) -> "Scene":
+        """Loads Mitsuba XML, FBX (binary or ASCII), Falcor .pyscene or glTF. FBX and .pyscene
+        textures larger than max_texture_size are downscaled (0: no limit)."""
         file = pathlib.Path(file)
+        if file.suffix.lower() == ".fbx":
+            return Scene._from_fbx(program, file, max_texture_size)
+        if file.suffix.lower() == ".pyscene":
+            return Scene._from_pyscene(program, file, max_texture_size)
         if file.suffix == ".xml":
             import xml.etree.ElementTree as ET
             directory = file.parent.absolute()
@@ -536,7 +542,462 @@ class Scene():
             _scene.emitters = _emitters
             _scene.acceleration_structure = _acceleration_structure
             return _scene
-    
+
+    @staticmethod
+    def _from_fbx(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int,
+                  doc=None, overrides: dict[str, dict] | None = None,
+                  extra_emitters: list[emitters.Emitter] | None = None) -> "Scene":
+        """overrides: material properties by material name, as Falcor's scene scripts set them."""
+        import warnings
+        import tamashii.fbx as fbx
+        doc = doc if doc is not None else fbx.Document(file)
+        overrides = overrides or {}
+        device = program.device
+        axes = doc.axis_system()
+        unsupported: dict[str, list[str]] = {}  # feature -> names, one warning per feature
+
+        def note(feature: str, name: str):
+            unsupported.setdefault(feature, []).append(name)
+
+        def number(p: dict, key: str, default: float) -> float:
+            return float(p[key][0]) if p.get(key) else default
+
+        def color(p: dict, key: str, default) -> np.ndarray:
+            v = p.get(key)
+            return np.array(v[:3] if v and len(v) >= 3 else default, dtype=np.float64)
+
+        def texture_path(texture_id: int) -> pathlib.Path | None:
+            node = doc.objects[texture_id]
+            names = [node.value("RelativeFilename"), node.value("FileName")]
+            for video_id, _ in doc.connected(texture_id, "Video"):
+                names += [doc.objects[video_id].value("RelativeFilename"), doc.objects[video_id].value("Filename")]
+            for name in names:
+                if not name:
+                    continue
+                name = str(name).replace("\\", "/")
+                base = pathlib.PurePosixPath(name).name
+                for candidate in (file.parent / name, file.parent / base, file.parent / "textures" / base):
+                    if candidate.is_file():
+                        return candidate
+            return None
+
+        images: dict[pathlib.Path, tuple[core.ImageResource, bool]] = {}
+
+        def color_bitmap(path: pathlib.Path) -> spy.Bitmap:
+            """A color texture; DDS keeps sRGB values in plain UNORM formats."""
+            bitmap = spy.Bitmap(str(path))
+            if path.suffix.lower() == ".dds":
+                bitmap.srgb_gamma = True
+            return bitmap
+
+        def image(texture_id: int) -> tuple[core.ImageResource, bool] | None:
+            """The texture's image and whether its alpha cuts out parts of the surface."""
+            path = texture_path(texture_id)
+            if path is None:
+                return None
+            if path not in images:
+                bitmap = color_bitmap(path)
+                cutout = bitmap.channel_count == 4 and bitmap.component_type == spy.DataStruct.Type.uint8 \
+                    and bool((np.asarray(bitmap)[..., 3] < 128).any())
+                images[path] = (core.ImageResource.from_image(device, bitmap, max_size=max_texture_size), cutout)
+            return images[path]
+
+        def pixels(path: pathlib.Path) -> np.ndarray:
+            """Linear RGB pixels of an image."""
+            bitmap = color_bitmap(path)
+            return np.array(bitmap.convert(spy.Bitmap.PixelFormat.rgb, spy.DataStruct.Type.float32, False))
+
+        channels: dict[tuple[pathlib.Path, int, bool], tuple[float | core.ImageResource, float]] = {}
+
+        def channel(texture_id: int, index: int, invert: bool = False) -> tuple[float | core.ImageResource, float] | None:
+            """One channel of a data texture, stored values (no sRGB decoding): a constant if the
+            texture is uniform, else an image; and the channel's mean."""
+            path = texture_path(texture_id)
+            if path is None:
+                return None
+            if (path, index, invert) not in channels:
+                bitmap = spy.Bitmap(str(path))
+                data = np.array(bitmap.convert(bitmap.pixel_format, spy.DataStruct.Type.float32, bitmap.srgb_gamma))
+                data = data.reshape(data.shape[0], data.shape[1], -1)
+                values = np.ascontiguousarray(data[..., min(index, data.shape[2] - 1)])
+                if invert:
+                    values = 1.0 - values
+                if np.ptp(values) < 1.0 / 255.0:
+                    channels[path, index, invert] = (float(values.mean()), float(values.mean()))
+                else:
+                    resized = spy.Bitmap(values)
+                    if max_texture_size and max(resized.width, resized.height) > max_texture_size:
+                        scale = max_texture_size / max(resized.width, resized.height)
+                        resized = resized.resample(max(1, round(resized.width * scale)), max(1, round(resized.height * scale)))
+                    channels[path, index, invert] = (core.ImageResource.from_numpy(device, np.array(resized)), float(values.mean()))
+            return channels[path, index, invert]
+
+        def scalar_texture(value: float | core.ImageResource) -> core.Texture:
+            if isinstance(value, core.ImageResource):
+                return core.Texture(1.0, value)
+            return core.Texture(value)
+
+        # materials, metal/rough: a metal conductor, a dielectric plastic coat or a transmissive
+        # dielectric; diffuse without roughness information. Emission from the emissive color or
+        # texture. Overrides (Falcor scene scripts) replace values.
+        physical = "3dsMax|Parameters|"
+        known_overrides = {"emissiveFactor", "roughness", "metallic", "indexOfRefraction", "specularTransmission",
+                           "volumeAbsorption", "baseColor", "doubleSided", "nestedPriority"}
+        bsdf_list: list[bsdfs.Bsdf] = []
+        material_bsdf: dict[int, int] = {}
+        material_emission: dict[int, tuple[np.ndarray, pathlib.Path | None]] = {}
+        for id, node in doc.objects.items():
+            if node.name != "Material":
+                continue
+            name = fbx.object_name(node.props[1])
+            p = fbx.properties(node)
+            o = overrides.get(name, {})
+            for key in o.keys() - known_overrides:
+                note(f"scene script material property '{key}' ignored", name)
+            if "nestedPriority" in o:
+                note("nested dielectric priority ignored", name)
+            slots = {prop: texture for texture, prop in doc.connected(id, "Texture")}
+
+            base = slots.get("DiffuseColor", slots.get(physical + "base_color_map"))
+            loaded = image(base) if base is not None else None
+            if base is not None and loaded is None:
+                note("missing texture", name)
+            factor = number(p, "DiffuseFactor", 1.0)
+            if "baseColor" in o:
+                reflectance = core.Texture(spy.float3(*list(o["baseColor"])[:3]))
+            elif loaded is not None:  # a connected texture replaces the color
+                reflectance = core.Texture(spy.float3(factor), loaded[0])
+                if loaded[1]:
+                    note("cutout opacity (base color alpha), rendered opaque", name)
+            else:
+                reflectance = core.Texture(spy.float3(*(color(p, "DiffuseColor", (0.8, 0.8, 0.8)) * factor)))
+
+            # roughness and metalness: 3ds Max Physical maps or values, or the occlusion, roughness,
+            # metalness channels packed in the specular map (Lumberyard/Falcor convention, e.g. Bistro)
+            roughness: float | core.ImageResource | None = None
+            metalness = 0.0
+            if physical + "roughness" in p or physical + "roughness_map" in slots:
+                invert = bool(number(p, physical + "roughness_inv", 0.0))
+                r = channel(slots[physical + "roughness_map"], 0, invert) if physical + "roughness_map" in slots else None
+                roughness = r[0] if r is not None else (1.0 - number(p, physical + "roughness", 0.0) if invert else number(p, physical + "roughness", 0.0))
+                m = channel(slots[physical + "metalness_map"], 0) if physical + "metalness_map" in slots else None
+                metalness = m[1] if m is not None else number(p, physical + "metalness", 0.0)
+            elif "SpecularColor" in slots and (r := channel(slots["SpecularColor"], 1)) is not None:
+                roughness = r[0]
+                m = channel(slots["SpecularColor"], 2)
+                metalness = m[1] if m is not None else 0.0
+            if "roughness" in o:
+                roughness = float(o["roughness"])
+            if "metallic" in o:
+                metalness = float(o["metallic"])
+
+            # transmission: Falcor's specular transmission, a scalar FBX opacity or 3ds Max transparency
+            # (transparency maps are cutouts, not supported)
+            if "specularTransmission" in o:
+                transmissive = float(o["specularTransmission"]) > 0.0
+            else:
+                transmissive = (number(p, "Opacity", 1.0) < 1.0 and "TransparentColor" not in slots) or \
+                    (number(p, physical + "transparency", 0.0) > 0.0 and physical + "transparency_map" not in slots)
+            if any(s in slots for s in ("TransparentColor", physical + "transparency_map", physical + "cutout_map")):
+                note("transparency/cutout map, rendered opaque", name)
+
+            material_bsdf[id] = len(bsdf_list)
+            if transmissive:
+                eta = float(o.get("indexOfRefraction", number(p, physical + "trans_ior", 1.5)))
+                if "volumeAbsorption" in o:
+                    # no participating media: the absorption over ~2.5 cm per refraction tints the surface
+                    tint = np.exp(-np.array(list(o["volumeAbsorption"])[:3], dtype=np.float64) * 0.025)
+                elif "specularTransmission" in o:
+                    tint = np.ones(3)
+                else:
+                    tint = color(p, "TransparentColor", (1, 1, 1)) * number(p, "TransparencyFactor", 1.0) if "TransparentColor" in p else np.ones(3)
+                if bool(number(p, physical + "thin_walled", 0.0)):
+                    note("thin walled glass, rendered as a pass-through surface", name)
+                    eta = bsdfs.Ior.air
+                bsdf_list.append(bsdfs.Dielectric(name=name, reflectance=core.Texture(spy.float3(*tint)),
+                                                  roughness=core.Texture(roughness if isinstance(roughness, float) else 0.0),
+                                                  eta_i=core.Texture(bsdfs.Ior.air), eta_t=core.Texture(eta)))
+            elif roughness is not None and metalness >= 0.5:
+                bsdf_list.append(bsdfs.Conductor(name=name, reflectance=reflectance, roughness=scalar_texture(roughness)))
+            elif roughness is not None:
+                bsdf_list.append(bsdfs.Plastic(name=name, reflectance=reflectance, roughness=scalar_texture(roughness),
+                                               eta_i=core.Texture(bsdfs.Ior.air), eta_t=core.Texture(1.5)))
+            else:
+                bsdf_list.append(bsdfs.Diffuse(name=name, reflectance=reflectance))
+
+            emissive = slots.get("EmissiveColor")
+            emissive_path = texture_path(emissive) if emissive is not None else None
+            emission = np.full(3, number(p, "EmissiveFactor", 1.0)) if emissive_path is not None \
+                else color(p, "EmissiveColor", (0, 0, 0)) * number(p, "EmissiveFactor", 1.0)
+            material_emission[id] = (emission * float(o.get("emissiveFactor", 1.0)), emissive_path)
+
+            if any(s in slots for s in ("NormalMap", "Bump", physical + "bump_map", physical + "normalCamera")):
+                note("normal/bump map", name)
+
+        default_bsdf: list[int] = []
+
+        def fallback_bsdf() -> int:
+            if not default_bsdf:
+                default_bsdf.append(len(bsdf_list))
+                bsdf_list.append(bsdfs.Diffuse(name="default", reflectance=core.Texture(spy.float3(0.5))))
+            return default_bsdf[0]
+
+        emissive_pixels: dict[pathlib.Path, np.ndarray] = {}
+
+        def split_emissive(geo: fbx.Geometry, triangles: np.ndarray, emission: np.ndarray, path: pathlib.Path | None):
+            """(triangles, emission) parts: an emissive texture is sampled at the triangle centres
+            and its lit triangles emit their area weighted mean, the renderer's emission being
+            constant per shape."""
+            if path is None:
+                return [(triangles, emission)]
+            if path not in emissive_pixels:
+                emissive_pixels[path] = pixels(path)
+            texture = emissive_pixels[path]
+            if geo.uvs is None:
+                return [(triangles, emission * texture.reshape(-1, 3).mean(axis=0))]
+            uv = geo.uvs[geo.corners[triangles]].mean(axis=1)
+            h, w = texture.shape[:2]
+            x = np.clip((np.mod(uv[:, 0], 1.0) * w).astype(np.int64), 0, w - 1)
+            y = np.clip((np.mod(1.0 - uv[:, 1], 1.0) * h).astype(np.int64), 0, h - 1)
+            texel = texture[y, x] * emission
+            lit = texel.max(axis=1) > 1e-3
+            if not lit.any():
+                return [(triangles, np.zeros(3))]
+            p = geo.positions[geo.corners[triangles[lit]]]
+            area = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
+            mean = (texel[lit] * area[:, None]).sum(axis=0) / max(area.sum(), 1e-12)
+            return [(triangles[~lit], np.zeros(3)), (triangles[lit], mean)]
+
+        # meshes: one per material (and emission) of a model; a geometry used again with the
+        # same materials becomes instances of the first meshes
+        shape_list: list[shapes.Shape] = []
+        emitter_list: list[emitters.Emitter] = []
+        built: dict[tuple, list[shapes.Mesh]] = {}
+        bounds: list[np.ndarray] = []  # world space corners of the shapes' boxes
+        box = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], dtype=np.float64)
+        for id, node in doc.objects.items():
+            if node.name != "Model":
+                continue
+            geometries = [g for g, _ in doc.connected(id, "Geometry") if len(doc.objects[g].props) > 2 and doc.objects[g].props[2] == "Mesh"]
+            if not geometries:
+                continue
+            name = fbx.object_name(node.props[1])
+            materials = [m for m, _ in doc.connected(id, "Material")]
+            world = axes @ doc.world_transform(id) @ fbx.geometric_transform(node)
+            to_world = core.Transform(spy.float4x4(world.astype(np.float32)))
+            for geometry in geometries:
+                key = (geometry, tuple(materials))
+                if key in built:
+                    for mesh in built[key]:
+                        shape_list.append(shapes.Instance(mesh, to_world=to_world, name=name))
+                        lo, hi = np.array(mesh.vertices).reshape(-1, 3).min(axis=0), np.array(mesh.vertices).reshape(-1, 3).max(axis=0)
+                        bounds.append((lo + box * (hi - lo)) @ world[:3, :3].T + world[:3, 3])
+                        if spy.math.any(spy.math.gt(mesh.emission.factor, spy.float3(0))):
+                            emitter_list.append(emitters.Area(name=name, shape=len(shape_list) - 1))
+                    continue
+                geo = fbx.Geometry(doc.objects[geometry])
+                lo, hi = geo.positions.min(axis=0), geo.positions.max(axis=0)
+                bounds.append((lo + box * (hi - lo)) @ world[:3, :3].T + world[:3, 3])
+                built[key] = []
+                for slot in np.unique(geo.materials):
+                    material = materials[slot] if 0 <= slot < len(materials) else None
+                    bsdf = material_bsdf[material] if material is not None and material in material_bsdf else fallback_bsdf()
+                    emission, emissive_path = material_emission.get(material, (np.zeros(3), None))
+                    triangles = np.flatnonzero(geo.materials == slot)
+                    for part, emit in split_emissive(geo, triangles, emission, emissive_path) if emission.max() > 0 else [(triangles, np.zeros(3))]:
+                        if len(part) == 0:
+                            continue
+                        vertices, indices, normals, uvs = geo.submesh(part)
+                        if uvs is not None:
+                            uvs = uvs.copy()
+                            uvs[:, 1] = 1.0 - uvs[:, 1]  # FBX has its uv origin at the bottom left
+                        mesh = shapes.Mesh(name=f"{name}_{slot}", bsdf=bsdf, vertices=vertices.reshape(-1), indices=indices,
+                                           normals=normals.reshape(-1) if normals is not None else np.zeros(0, dtype=np.float32),
+                                           texcoords=uvs.reshape(-1) if uvs is not None else np.zeros(0, dtype=np.float32),
+                                           emission=core.Texture(spy.float3(*emit)), to_world=to_world)
+                        shape_list.append(mesh)
+                        built[key].append(mesh)
+                        if emit.max() > 0:
+                            emitter_list.append(emitters.Area(name=mesh.name, shape=len(shape_list) - 1))
+
+        # cameras and lights, placed by their models
+        points = np.concatenate(bounds) if bounds else np.zeros((1, 3))
+        lo, hi = points.min(axis=0), points.max(axis=0)
+        sensor_list: list[sensors.Sensor] = []
+        for id, node in doc.objects.items():
+            if node.name != "NodeAttribute" or len(node.props) < 3 or node.props[2] not in ("Camera", "Light"):
+                continue
+            models = [m for m, _ in doc.connected(id, "Model", children=False)]
+            if not models:
+                continue
+            model = doc.objects[models[0]]
+            name = fbx.object_name(model.props[1])
+            world = axes @ doc.world_transform(models[0]) @ fbx.geometric_transform(model)
+            p = fbx.properties(node)
+            if node.props[2] == "Light":
+                kind = int(number(p, "LightType", 0))
+                if kind in (0, 2):  # point, spot
+                    if kind == 2:
+                        note("spot cone, rendered as a point light", name)
+                    intensity = number(p, "Intensity", 100.0) / 100.0  # FBX intensities are percentages
+                    emitter_list.append(emitters.Point(name=name, color=spy.float3(*color(p, "Color", (1, 1, 1))),
+                                                       profile=core.Texture[float](intensity),
+                                                       to_world=core.Transform().translate(world[:3, 3].tolist())))
+                elif kind == 1:  # directional: shines along the model's -y axis
+                    intensity = number(p, "Intensity", 100.0) / 100.0
+                    emitter_list.append(emitters.Directional(name=name, direction=spy.float3(*(world[:3, :3] @ np.array([0.0, -1.0, 0.0]))),
+                                                             irradiance=spy.float3(*(color(p, "Color", (1, 1, 1)) * intensity))))
+                else:
+                    note({3: "area light", 4: "volume light"}.get(kind, "light type"), name)
+                continue
+            width, height = int(number(p, "AspectWidth", 0)), int(number(p, "AspectHeight", 0))
+            film = films.HDRFilm(device, width, height) if width > 0 and height > 0 else films.HDRFilm(device)
+            mode = int(number(p, "ApertureMode", 2))
+            if mode == 3:  # from the focal length (mm) and the film gate (inches) fitted to the image
+                focal = number(p, "FocalLength", 34.89)
+                gate_width, gate_height = number(p, "FilmWidth", 0.816) * 25.4, number(p, "FilmHeight", 0.612) * 25.4
+                fit = int(number(p, "GateFit", 0))  # none, vertical, horizontal, fill, overscan, stretch
+                wider = film.aspect() > gate_width / gate_height
+                if fit == 2 or (fit == 3 and wider) or (fit == 4 and not wider):
+                    fov, axis = math.degrees(2.0 * math.atan(gate_width / (2.0 * focal))), sensors.FovAxis.X
+                else:
+                    fov, axis = math.degrees(2.0 * math.atan(gate_height / (2.0 * focal))), sensors.FovAxis.Y
+            elif mode == 0:
+                fov, axis = number(p, "FieldOfViewY", 25.115), sensors.FovAxis.Y
+            else:
+                fov, axis = number(p, "FieldOfView", 25.115), sensors.FovAxis.X if mode == 1 else sensors.FovAxis.Y
+            camera = world @ fbx.euler((0.0, -90.0, 0.0))  # FBX cameras look along +X
+            camera[:3, :3] /= np.linalg.norm(camera[:3, :3], axis=0)
+            to_world = spy.float4x4(camera.astype(np.float32))
+            sensor_list.append(sensors.Perspective(name=name, to_sensor=spy.math.inverse(to_world), film=film, fov=fov, fov_axis=axis))
+
+        if not sensor_list:  # no camera: stand at one end of the longer horizontal axis, looking along it
+            center, extent = (lo + hi) * 0.5, hi - lo
+            along = 0 if extent[0] >= extent[2] else 2
+            eye = center.copy()
+            eye[along] -= 0.25 * extent[along]
+            eye[1] = lo[1] + 0.15 * extent[1]
+            target = center.copy()
+            target[1] = eye[1]
+            sensor_list.append(sensors.Perspective.from_look_at(name="default_camera", eye=eye.tolist(), target=target.tolist(), up=[0, 1, 0],
+                                                                film=films.HDRFilm(device), fov=60))
+
+        for feature, names in unsupported.items():
+            shown = ", ".join(names[:4]) + (", ..." if len(names) > 4 else "")
+            warnings.warn(f"{file.name}: {feature} on {len(names)} ({shown})", stacklevel=3)
+
+        emitter_list += extra_emitters or []
+        _bsdfs = core.ResourceBuffer[bsdfs.Bsdf](program, bsdf_list)
+        _bsdfs.upload()
+        for shape in shape_list:
+            shape.bsdf = _bsdfs.address_of(shape.bsdf)
+        _shapes = core.ResourceBuffer[shapes.Shape](program, shape_list)
+        _shapes.upload()
+        for emitter in emitter_list:
+            if isinstance(emitter, emitters.Area):
+                emitter.shape = _shapes.address_of(emitter.shape)
+        _emitters = core.ResourceBuffer[emitters.Emitter](program, emitter_list)
+        _emitters.upload()
+        _sensors = core.ResourceBuffer[sensors.Sensor](program, sensor_list)
+        _sensors.upload()
+        _acceleration_structure = shapes.AccelerationStructure(device)
+        _acceleration_structure.update_blas(_shapes.entries)
+        _acceleration_structure.update_tlas(_shapes.entries)
+
+        _scene = Scene(program)
+        _scene.sensors = _sensors
+        _scene.bsdfs = _bsdfs
+        _scene.shapes = _shapes
+        _scene.emitters = _emitters
+        _scene.acceleration_structure = _acceleration_structure
+        return _scene
+
+    @staticmethod
+    def _from_pyscene(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int) -> "Scene":
+        """A Falcor scene script. It runs against a stand-in for Falcor's scene builder, with a few
+        builtins and no imports, which records the imported scene, the environment map and the
+        material changes."""
+        import builtins
+        import warnings
+        import tamashii.fbx as fbx
+
+        class Material:
+            defaults = {"emissiveFactor": 1.0}
+            name: str
+            changes: dict
+
+            def __init__(self, name: str):
+                object.__setattr__(self, "name", name)
+                object.__setattr__(self, "changes", {})
+
+            def __getattr__(self, key):
+                changes = object.__getattribute__(self, "changes")
+                if key in changes:
+                    return changes[key]
+                if key in Material.defaults:
+                    return Material.defaults[key]
+                raise AttributeError(f"material property '{key}' is read before it is set")
+
+            def __setattr__(self, key, value):
+                object.__getattribute__(self, "changes")[key] = value
+
+        class EnvMap:
+            def __init__(self, path: str):
+                self.path, self.intensity, self.tint, self.rotation = path, 1.0, (1.0, 1.0, 1.0), (0.0, 0.0, 0.0)
+
+        class SceneBuilder:
+            def __init__(self):
+                self.imports: list[pathlib.Path] = []
+                self.documents: dict[pathlib.Path, fbx.Document] = {}
+                self.materials: list[Material] = []
+                self.envMap: EnvMap | None = None
+
+            def importScene(self, name: str, *args, **kwargs):
+                path = file.parent / name
+                self.imports.append(path)
+                if path.suffix.lower() == ".fbx":
+                    self.documents[path] = fbx.Document(path)
+                    self.materials += [Material(fbx.object_name(o.props[1])) for o in self.documents[path].objects.values() if o.name == "Material"]
+
+            def getMaterial(self, name: str) -> Material:
+                material = next((m for m in self.materials if m.name == name), None)
+                if material is None:
+                    raise KeyError(f"{file.name}: no material '{name}'")
+                return material
+
+        def vector(*values):
+            return tuple(float(v) for v in values)
+
+        allowed = ("abs", "dict", "enumerate", "float", "int", "len", "list", "max", "min", "print", "range", "round", "str", "tuple", "zip")
+        builder = SceneBuilder()
+        exec(compile(file.read_text(encoding="utf-8"), str(file), "exec"),
+             {"__builtins__": {name: getattr(builtins, name) for name in allowed}, "sceneBuilder": builder,
+              "EnvMap": EnvMap, "float2": vector, "float3": vector, "float4": vector})
+        if not builder.imports:
+            raise ValueError(f"{file.name} imports no scene")
+        if len(builder.imports) > 1:
+            warnings.warn(f"{file.name}: only the first of {len(builder.imports)} imported scenes is loaded", stacklevel=3)
+        path = builder.imports[0]
+        if path.suffix.lower() != ".fbx":
+            raise ValueError(f"{file.name}: only FBX scenes can be imported, not {path.name}")
+
+        extra: list[emitters.Emitter] = []
+        if (env := builder.envMap) is not None:
+            bitmap = spy.Bitmap(str(file.parent / env.path)).convert(spy.Bitmap.PixelFormat.rgb, spy.DataStruct.Type.float32, False)
+            if max_texture_size and bitmap.width > 2 * max_texture_size:
+                bitmap = bitmap.resample(2 * max_texture_size, max(1, round(bitmap.height * 2 * max_texture_size / bitmap.width)))
+            radiance = np.array(bitmap) * float(env.intensity) * np.array(env.tint, dtype=np.float32)
+            tensor = core.create_or_resize_tensor_typed(program.device, None, np.ascontiguousarray(radiance, dtype=np.float32), "float3")
+            assert tensor is not None, "empty environment map"
+            environment = emitters.Constant(name="environment", radiance=core.Texture(spy.float3(1.0), core.ImageResource(tensor)))
+            # Falcor measures the lat-long map's azimuth from -z, the renderer from +x
+            environment.to_world = spy.math.transpose(spy.float4x4([0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1]))
+            if any(float(r) != 0.0 for r in env.rotation):
+                warnings.warn(f"{file.name}: environment map rotation ignored", stacklevel=3)
+            extra.append(environment)
+        overrides = {m.name: dict(m.changes) for m in builder.materials if m.changes}
+        return Scene._from_fbx(program, path, max_texture_size, doc=builder.documents[path], overrides=overrides, extra_emitters=extra)
+
     @staticmethod
     def test_scene(program: spy.ShaderProgram):
         _device = program.device

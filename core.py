@@ -435,10 +435,14 @@ class ImageResource:
         return ImageResource(tensor)
     
     @staticmethod
-    def from_image(device: spy.Device, bitmap: spy.Bitmap, keep_alpha: bool = False, raw: bool = False) -> 'ImageResource':
+    def from_image(device: spy.Device, bitmap: spy.Bitmap, keep_alpha: bool = False, raw: bool = False,
+                   max_size: int = 0) -> 'ImageResource':
         # sRGB-encoded (8-bit) images are decoded to linear; raw keeps the stored values (e.g. normal maps)
         pixel_format = spy.Bitmap.PixelFormat.rgb if not keep_alpha and bitmap.channel_count == 4 else bitmap.pixel_format
         bitmap = bitmap.convert(pixel_format, spy.DataStruct.Type.float32, bitmap.srgb_gamma and raw)
+        if max_size and max(bitmap.width, bitmap.height) > max_size:
+            scale = max_size / max(bitmap.width, bitmap.height)
+            bitmap = bitmap.resample(max(1, round(bitmap.width * scale)), max(1, round(bitmap.height * scale)))
         return ImageResource.from_numpy(device, np.array(bitmap, copy=False))
     
 V = TypeVar('V')
