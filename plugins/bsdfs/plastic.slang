@@ -37,6 +37,7 @@ namespace bsdfs {
             BsdfSample<Real> sample;
             if (reflection) sample.wo = reflect(-si.wi, m);
             else sample.wo = warp::square_to_cosine_hemisphere(uvw.xy);
+            if (sample.wo.z * si.wi.z <= Real(0)) return {};
 
             Real widotm = dot(si.wi, m);
             Real wodotm = dot(sample.wo, m);
@@ -50,7 +51,7 @@ namespace bsdfs {
             if (reflection) /* specular */ {
                 if (rough) {
                     sample.weight *= safe_div(Real(1) + mf.g1(widotn), Real(1) + mf.g1(widotn) * mf.g1(wodotn));
-                    sample.wo_pdf = max(mf.pdf(mdotn), Real(0)) * microfacet::d_pdf_h_to_wo(wodotm);
+                    sample.wo_pdf = max(mf.pdf_vndf(widotn, widotm, mdotn), Real(0)) * microfacet::d_pdf_h_to_wo(wodotm);
                     sample.pdf = fi * sample.wo_pdf;
                 }
                 sample.delta = !rough;
@@ -74,6 +75,7 @@ namespace bsdfs {
             Real widotn = Frame<Real>::cos_theta(si.wi);
             Real wodotn = Frame<Real>::cos_theta(wo);
             const bool reflection = (widotn * wodotn) >= Real(0.0f);
+            if (!reflection) return Spectrum<Real>(Real(0));
             v3<Real> m;
             if (reflection) m = halfvector(si.wi, wo);
             else m = halfvector(si.wi, wo, _eta_i, _eta_t);
@@ -100,6 +102,7 @@ namespace bsdfs {
             Real widotn = Frame<Real>::cos_theta(si.wi);
             Real wodotn = Frame<Real>::cos_theta(wo);
             const bool reflection = (widotn * wodotn) >= Real(0.0f);
+            if (!reflection) return Real(0);
             v3<Real> m;
             if (reflection) m = halfvector(si.wi, wo);
             else m = halfvector(si.wi, wo, _eta_i, _eta_t);
@@ -110,8 +113,9 @@ namespace bsdfs {
 
             Real widotm = dot(si.wi, m);
             Real wodotm = dot(wo, m);
-            Real diffuse = warp::square_to_cosine_hemisphere_pdf(wo);
-            Real specular = rough ? mf.pdf_vndf(widotn, widotm, Frame<Real>::cos_theta(m)) * microfacet::d_pdf_h_to_wo(wodotm) : Real(0);
+            // never negative: wo or wi below the shading normal would push MIS weights above 1
+            Real diffuse = max(warp::square_to_cosine_hemisphere_pdf(wo), Real(0));
+            Real specular = rough ? max(mf.pdf_vndf(widotn, widotm, Frame<Real>::cos_theta(m)), Real(0)) * microfacet::d_pdf_h_to_wo(wodotm) : Real(0);
             return lerp(diffuse, specular, fi);
         }
     };
