@@ -20,6 +20,13 @@ namespace bsdfs {
         }
 
         [Differentiable]
+        v2<Real> indices(SurfaceInteraction<Real> si) {
+            let i = eta_i.sample(si.sp.uv);
+            let t = eta_t.sample(si.sp.uv);
+            return si.sp.geometric_normal.z < Real(0) ? v2<Real>(t, i) : v2<Real>(i, t);
+        }
+
+        [Differentiable]
         public BsdfSample<Real> sample(SurfaceInteraction<Real> si, no_diff v3<Real> uvw) {
             Real widotn = Frame<Real>::cos_theta(si.wi);
             const Real sample_roughness = (Real(1.2f) - Real(0.2f) * sqrt(abs(widotn))) * roughness.sample(si.sp.uv);
@@ -31,8 +38,9 @@ namespace bsdfs {
             // make sure m points in same hemisphere direction
             // m *= Real(sign(dot(m, si.sp.geometric_normal)));
             Real cosThetaT;
-            Real _eta_i = eta_i.sample(si.sp.uv);
-            Real _eta_t = eta_t.sample(si.sp.uv);
+            let eta = indices(si);
+            Real _eta_i = eta.x;
+            Real _eta_t = eta.y;
             const Real fi = fresnel::dielectric(_eta_i, _eta_t, (Frame<Real>::cos_theta(si.wi)), cosThetaT);
             // const Real fi = fresnel::schlick(abs(Frame<Real>::cos_theta(si.wi)), no_diff fresnel::f0(_eta_i, _eta_t));
             const bool reflection = uvw.z < fi;
@@ -85,8 +93,9 @@ namespace bsdfs {
             let mf = microfacet::GGX<Real>(roughness.sample(si.sp.uv));
             bool rough = mf.roughness > Real(0.01);
 
-            Real _eta_i = eta_i.sample(si.sp.uv);
-            Real _eta_t = eta_t.sample(si.sp.uv);
+            let eta = indices(si);
+            Real _eta_i = eta.x;
+            Real _eta_t = eta.y;
             Real widotn = Frame<Real>::cos_theta(si.wi);
             Real wodotn = Frame<Real>::cos_theta(wo);
             const bool reflection = (widotn * wodotn) >= Real(0.0f);
@@ -117,8 +126,9 @@ namespace bsdfs {
             bool rough = mf.roughness > Real(0.01);
             if (!rough) return Real(0); // smooth: delta directions only
 
-            Real _eta_i = eta_i.sample(si.sp.uv);
-            Real _eta_t = eta_t.sample(si.sp.uv);
+            let eta = indices(si);
+            Real _eta_i = eta.x;
+            Real _eta_t = eta.y;
             Real widotn = Frame<Real>::cos_theta(si.wi);
             Real wodotn = Frame<Real>::cos_theta(wo);
             const bool reflection = (widotn * wodotn) >= Real(0.0f);
