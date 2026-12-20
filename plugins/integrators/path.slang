@@ -80,8 +80,8 @@ namespace integrators {
                     let emitter_pdf = emitter_choice_pdf * sample.pdf;
                     if (emitter_pdf > 0.0f) {
                         Ray<float> shadowRay = { si.sp.position, 0.001f, sample.direction, sample.distance - 0.001f };
-                        if (scene.unoccluded(shadowRay)) {
-                            let wo_local = si.sp.frame.to_local(sample.direction);
+                        let wo_local = si.sp.frame.to_local(sample.direction);
+                        if (sides_agree(si, wo_local) && scene.unoccluded(shadowRay)) {
                             let bsdf_value = shape.bsdf->eval(si, wo_local);
                             let weight = select(sample.delta, 1.0f, mis(emitter_pdf, shape.bsdf->pdf(si, wo_local)));
                             spectrum += rs.weight * sample.sp.emission * bsdf_value * weight / emitter_pdf;
@@ -91,15 +91,14 @@ namespace integrators {
 
                 // Next
                 let sample = shape.bsdf->sample(si, rng.next3());
-                if (sample.pdf <= 0.0f) break; // no valid direction
+                if (sample.pdf <= 0.0f || !sides_agree(si, sample.wo)) break; // no valid direction
                 rs.weight *= sample.weight;
 
                 prev_bsdf_pdf = sample.pdf;
                 prev_bsdf_delta = sample.delta;
                 prev_si = si;
 
-                rs.ray.origin = si.sp.position;
-                rs.ray.direction = si.sp.frame.to_world(sample.wo);
+                rs.ray = Ray<float>(si.sp.position, 0.001f, si.sp.frame.to_world(sample.wo), rs.ray.tmax); // tmin: not the near plane
 
                 if (max_depth > 0 && depth >= max_depth) break;
             }

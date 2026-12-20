@@ -64,8 +64,8 @@ namespace integrators {
 
                         let sensor_distance = length(sensor_origin - sensor_si.sp.position);
                         Ray<float> visibility_ray = Ray<float>(sensor_si.sp.position, rs.ray.tmin, fixed_sensor_direction, sensor_distance - 0.001f);
-                        if (!isnan(sensor_distance) && scene.unoccluded(visibility_ray)) {
-                            let sensor_direction_local = sensor_si.sp.frame.to_local(fixed_sensor_direction);
+                        let sensor_direction_local = sensor_si.sp.frame.to_local(fixed_sensor_direction);
+                        if (!isnan(sensor_distance) && sides_agree(sensor_si, sensor_direction_local) && scene.unoccluded(visibility_ray)) {
                             let light_jacobian = abs(sensor_si.wi.z) / length2(rs.ray.origin - sensor_si.sp.position);
                             let sensor_jacobian = abs(sensor_direction_local.z) * ls.weight;
                             let measure_jacobian = safe_div(light_jacobian, sensor_jacobian);
@@ -84,11 +84,10 @@ namespace integrators {
                 }
 
                 let sample = shape.bsdf->sample(si, rng.next3());
-                if (sample.pdf <= 0.0f) break; // no valid direction
+                if (sample.pdf <= 0.0f || !sides_agree(si, sample.wo)) break; // no valid direction
                 rs.weight *= sample.weight * shading_normal_correction(si, sample.wo);
 
-                rs.ray.origin = si.sp.position;
-                rs.ray.direction = si.sp.frame.to_world(sample.wo);
+                rs.ray = Ray<float>(si.sp.position, 0.001f, si.sp.frame.to_world(sample.wo), rs.ray.tmax); // tmin: not the emitter ray's
 
                 if (shape.film) {
                     Ray<float> out_ray = Ray<float>(rs.ray.origin, rs.ray.tmin, -rs.ray.direction, rs.ray.tmax);
