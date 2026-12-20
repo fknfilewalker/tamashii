@@ -88,18 +88,26 @@ class Plastic(Bsdf):
                  roughness: core.Texture[float]=core.Texture(0.5),
                  eta_i: core.Texture[float]=core.Texture(Ior.air),
                  eta_t: core.Texture[float]=core.Texture(Ior.glass),
+                 layered: bool=False,
+                 nonlinear: bool=False,
                  name: str=""):
+        """layered: reflectance is the albedo of a diffuse substrate under the coating, else the visible
+        diffuse colour. nonlinear: internal reflections shift the substrate's colour."""
         self.name = name
         self.reflectance = reflectance
         self.roughness = roughness
         self.eta_i = eta_i
         self.eta_t = eta_t
+        self.layered = layered
+        self.nonlinear = nonlinear
 
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         self.reflectance.set(cursor.reflectance)
         self.roughness.set(cursor.roughness)
         self.eta_i.set(cursor.eta_i)
         self.eta_t.set(cursor.eta_t)
+        cursor.layered = self.layered
+        cursor.nonlinear = self.nonlinear
 
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
         pass

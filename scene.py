@@ -191,7 +191,8 @@ class Scene():
                     case 'plastic' | 'roughplastic':
                         return bsdfs.Plastic(name=name, reflectance=parse_texture(param('diffuse_reflectance')), roughness=roughness,
                                              eta_i=core.Texture(number('ext_ior', bsdfs.Ior.air)),
-                                             eta_t=core.Texture(number('int_ior', bsdfs.Ior.polypropylene)))
+                                             eta_t=core.Texture(number('int_ior', bsdfs.Ior.polypropylene)), layered=True,
+                                             nonlinear=param('nonlinear') is not None and param('nonlinear').get('value') == 'true')
                     case 'conductor' | 'roughconductor':
                         # the renderer's conductor is Schlick on its reflectance: the complex IOR enters as
                         # its reflectance at normal incidence, times specular_reflectance
