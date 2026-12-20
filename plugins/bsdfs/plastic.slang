@@ -6,8 +6,8 @@ namespace bsdfs {
         public Texture<Real> roughness;
         public Texture<Real> eta_i;
         public Texture<Real> eta_t;
-        public bool layered;   // the diffuse lobe is a substrate under the coating, else blended by its Fresnel
-        public bool nonlinear; // layered: internal reflections shift the substrate's colour
+        public b32 layered;    // the diffuse lobe is a substrate under the coating, else blended by its Fresnel
+        public b32 nonlinear;  // layered: internal reflections shift the substrate's colour
 
         public __init(Texture<Spectrum<Real>> reflectance) {
             this.reflectance = reflectance;

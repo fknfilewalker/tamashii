@@ -8,6 +8,14 @@ public struct ConformanceWrapper<T> {
     T data;
 };
 
+public struct b32 {
+    public uint value;
+    __implicit_conversion(10) public __init(bool b) { value = b ? 1 : 0; }
+};
+public extension bool {
+    __implicit_conversion(10) public __init(b32 b) { this = b.value != 0; }
+}
+
 enum class TextureWrap {
     Repeat = 0,
     Clamp = 1

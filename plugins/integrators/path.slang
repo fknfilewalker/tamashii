@@ -4,7 +4,7 @@ namespace integrators {
     public struct Path : IIntegrator {
         i32 max_depth;
         i32 rr_depth;
-        bool emitter_samples;
+        b32 emitter_samples;
         MIS mis;
 
         public __init(i32 max_depth = 0, i32 rr_depth = 3, bool emitter_samples = false, MIS mis = MIS::Power) {
