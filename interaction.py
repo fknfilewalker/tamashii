@@ -16,6 +16,7 @@ from imgui import imguizmo as gizmo
 import tamashii.core as core
 import tamashii.emitters
 import tamashii.scene
+import tamashii.loaders
 import tamashii.sensors
 import tamashii.shapes
 from .imgui_adapter import ImguiAdapter
@@ -618,7 +619,7 @@ class Interaction:
     def ui(self):
         """Scene widgets at the imgui cursor: load button and the scene list."""
         if imgui.button("Load Scene"):
-            _open_file_dialog(self._pick_scene, [("Scene Files", "xml;glb;gltf")])
+            _open_file_dialog(self._pick_scene, [("Scene Files", ";".join(ending[1:] for ending in tamashii.loaders.LOADERS))])
         if self._picked_scene is not None:  # loaded here, the dialog's callback may run on another thread
             file_path, self._picked_scene = self._picked_scene, None
             self.scene = tamashii.scene.Scene.from_file(self.scene.program, file_path)

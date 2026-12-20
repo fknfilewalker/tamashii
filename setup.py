@@ -152,7 +152,7 @@ def build_slangpy():
 
 def packages() -> list[str]:
     """tamashii and its subpackages; examples/ and slangpy/ next to them are not part of it."""
-    return ["tamashii", *("tamashii." + p for p in find_packages(where=str(ROOT), include=["renderpasses*", "_slangpy*"]))]
+    return ["tamashii", *("tamashii." + p for p in find_packages(where=str(ROOT), include=["renderpasses*", "loaders*", "_slangpy*"]))]
 
 
 class BuildPy(build_py):
