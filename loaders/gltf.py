@@ -12,6 +12,7 @@ import tamashii.emitters as emitters
 import tamashii.films as films
 import tamashii.sensors as sensors
 import tamashii.shapes as shapes
+import tamashii.topology as topology
 from tamashii.scene import Scene
 
 
@@ -20,29 +21,35 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
     if scene is None:
         raise Exception(f"Failed to load scene from {file}")
 
-    image_list: list[core.ImageResource] = []
-    for image in scene.images:
-        if image.uri is not None:
-            image_list.append(core.ImageResource.from_image(program.device, spy.Bitmap(str(file.parent / image.uri)), max_size=max_texture_size))
-        elif image.bufferView is not None:
-            bufferView = scene.bufferViews[image.bufferView]
-            buffer = scene.buffers[bufferView.buffer]
-            data = scene.get_data_from_buffer_uri(buffer.uri)[bufferView.byteOffset:bufferView.byteOffset+bufferView.byteLength]
-            bitmap = spy.Bitmap.load_from_numpy(np.array(np.frombuffer(data, np.uint8)))
-            image_list.append(core.ImageResource.from_image(program.device, bitmap, max_size=max_texture_size))
+    images: dict[tuple[int, bool], core.ImageResource] = {}
 
-    texture_list = []
-    for texture in scene.textures:
-        texture_list.append(image_list[texture.source])
+    def texture_image(texture: int, raw: bool = False) -> core.ImageResource:
+        """Loaded once, sRGB decoded unless raw."""
+        source = scene.textures[texture].source
+        if (source, raw) not in images:
+            image = scene.images[source]
+            if image.uri is not None:
+                bitmap = spy.Bitmap(str(file.parent / image.uri))
+            else:
+                bufferView = scene.bufferViews[image.bufferView]
+                buffer = scene.buffers[bufferView.buffer]
+                data = scene.get_data_from_buffer_uri(buffer.uri)[bufferView.byteOffset:bufferView.byteOffset+bufferView.byteLength]
+                bitmap = spy.Bitmap.load_from_numpy(np.array(np.frombuffer(data, np.uint8)))
+            images[source, raw] = core.ImageResource.from_image(program.device, bitmap, raw=raw, max_size=max_texture_size)
+        return images[source, raw]
 
     bsdf_list = [] # aka materials
+    normal_maps: list[core.Texture | None] = []
     for material in scene.materials:
         pbr = material.pbrMetallicRoughness or pygltflib.PbrMetallicRoughness()
         diffuse_color = pbr.baseColorFactor[0:3]
         diffuse_texture = None
         if pbr.baseColorTexture is not None:
-            diffuse_texture = texture_list[pbr.baseColorTexture.index]
+            diffuse_texture = texture_image(pbr.baseColorTexture.index)
         bsdf_list.append(bsdfs.Diffuse(name=material.name, reflectance=core.Texture(diffuse_color, diffuse_texture)))
+        normal = material.normalTexture
+        scale = normal.scale if normal is not None and normal.scale is not None else 1.0
+        normal_maps.append(core.Texture(spy.float3(scale, scale, 1.0), texture_image(normal.index, raw=True)) if normal is not None else None)
     if any(primitive.material is None for mesh in scene.meshes for primitive in mesh.primitives):
         bsdf_list.append(bsdfs.Diffuse(name="default", reflectance=core.Texture(spy.float3(1.0))))  # last
     _bsdfs = core.ResourceBuffer(program, bsdf_list)
@@ -101,8 +108,13 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
             none = np.zeros(0, dtype=np.float32)
             texcoords = load_accessor(attributes.TEXCOORD_0).flatten() if attributes.TEXCOORD_0 is not None else none
             normals = load_accessor(attributes.NORMAL).flatten() if attributes.NORMAL is not None else none
+            normal_map = normal_maps[primitive.material] if primitive.material is not None else None
+            corner_tangents = none
+            if normal_map is not None and len(normals) and len(texcoords):  # glTF: no normals, no tangents
+                corner_tangents = (load_accessor(attributes.TANGENT)[indices] if attributes.TANGENT is not None
+                                   else topology.mikktspace(vertices, normals, texcoords, indices)).reshape(-1)
             meshes[-1].append(shapes.Mesh(name=f"{mesh.name}_{i}", bsdf=primitive.material if primitive.material is not None else len(bsdf_list) - 1, vertices=vertices, indices=indices,
-                                          normals=normals, texcoords=texcoords))
+                                          normals=normals, texcoords=texcoords, tangents=corner_tangents, normal_map=normal_map))
 
     lights = []
     if scene.extensions:
@@ -136,6 +148,7 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
             cameras.append(sensors.Perspective(name=camera.name, to_sensor=core.Transform(), film=films.HDRFilm(program.device), fov=spy.math.degrees(camera.perspective.yfov), fov_axis=sensors.FovAxis.Y))
 
     shape_list, emitter_list, sensor_list = [], [], []
+    placed: set[int] = set()
     nodes = scene.nodes
 
     def traverse_graph(node: pygltflib.Node, transform: core.Transform):
@@ -148,10 +161,15 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
         if node.matrix is not None:
             transform = transform.multiply(core.Transform(node.matrix))
 
-        if node.mesh is not None:
+        if node.mesh is not None:  # the first node places the meshes, later ones instance them
+            first = node.mesh not in placed
+            placed.add(node.mesh)
             for mesh in meshes[node.mesh]:
-                mesh.to_world = spy.math.transpose(transform)
-                shape_list.append(copy.deepcopy(mesh))
+                if first:
+                    mesh.to_world = spy.math.transpose(transform)
+                    shape_list.append(mesh)
+                else:
+                    shape_list.append(shapes.Instance(mesh, to_world=transform, name=mesh.name))
         if node.camera is not None:
             sensor = cameras[node.camera]
             sensor.to_sensor = spy.math.transpose(spy.math.inverse(transform))

@@ -11,6 +11,7 @@ import tamashii.emitters as emitters
 import tamashii.films as films
 import tamashii.sensors as sensors
 import tamashii.shapes as shapes
+import tamashii.topology as topology
 from tamashii.scene import Scene
 
 
@@ -93,19 +94,24 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
     def approximate(name, what):
         warnings.warn(f"{file.name}: bsdf '{name}': {what}", stacklevel=2)
 
-    def parse_bsdf(element, name=''):
+    def parse_bsdf(element, name='', maps=None):
         if element is None:  # a shape without a bsdf: Mitsuba's default
             return bsdfs.Diffuse(name=name, reflectance=core.Texture(spy.float3(0.5)))
         name = name or element.get('id', '')
         kind = element.get('type')
         if kind == 'mask':
             approximate(name, "opacity ignored, rendered opaque")
-            return parse_bsdf(element.find('bsdf'), name)
-        # wrappers: every surface is shaded from both sides, bump maps are not supported
-        if kind in ('twosided', 'bumpmap'):
+            return parse_bsdf(element.find('bsdf'), name, maps)
+        # wrappers: every surface is shaded from both sides; bump maps are not supported
+        if kind in ('twosided', 'bumpmap', 'normalmap'):
+            texture = element.find('texture')
             if kind == 'bumpmap':
                 approximate(name, "bump map ignored")
-            return parse_bsdf(element.find('bsdf'), name)
+            elif kind == 'normalmap' and maps is not None and texture is not None:
+                # Mitsuba's +y follows +v: image down
+                maps['normal_map'] = parse_texture(texture)
+                maps['normal_map'].factor = spy.float3(1.0, -1.0, 1.0)
+            return parse_bsdf(element.find('bsdf'), name, maps)
 
         def param(key):
             return element.find(f"*[@name='{key}']")
@@ -181,9 +187,12 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
     emitter_list = []
     sensor_list = []
 
+    bsdf_maps: list[dict] = []  # by bsdf index
+
     for child in root:
         if child.tag == 'bsdf':
-            bsdf = parse_bsdf(child)
+            bsdf_maps.append({})
+            bsdf = parse_bsdf(child, maps=bsdf_maps[-1])
             bsdf_list.append(bsdf)
 
         if child.tag == 'shape':
@@ -194,8 +203,10 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
                 bsdf_id = ref.get('id')
                 bsdf_idx = next((i for i, b in enumerate(bsdf_list) if b.name == bsdf_id), None)
             else:
-                bsdf = parse_bsdf(child.find('bsdf'))
+                bsdf_maps.append({})
+                bsdf = parse_bsdf(child.find('bsdf'), maps=bsdf_maps[-1])
                 bsdf_list.append(bsdf)
+            maps = bsdf_maps[bsdf_idx] if bsdf_idx is not None else {}
 
             emission = spy.float3(0)
             if (emitter := child.find('emitter')) is not None:
@@ -212,12 +223,17 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
                 mesh = shapes.Mesh.from_file(name=id, file=directory / filename, bsdf=bsdf_idx, to_world=parse_transform(child), flip_normals=flip)
                 mesh.emission = core.Texture(emission)
                 mesh.two_sided = two_sided
+                mesh.normal_map = maps.get('normal_map')
                 if boolean(child, 'face_normals'):
                     mesh.normals = np.zeros(0, dtype=np.float32)  # flat shading from the geometric normal
                 if len(mesh.texcoords) > 0:
                     mesh.texcoords[1::2] = 1.0 - mesh.texcoords[1::2]
+                if mesh.normal_map is not None and len(mesh.normals) and len(mesh.texcoords):
+                    mesh.tangents = topology.angle_weighted_tangents(mesh.vertices, mesh.normals, mesh.texcoords, mesh.indices).reshape(-1)
                 shape_list.append(mesh)
             if stype == 'rectangle':
+                if maps:
+                    approximate(bsdf_list[bsdf_idx].name, "normal map on a rectangle ignored")
                 # Mitsuba rectangle is in XY plane ([-1,1]x[-1,1]), renderer rectangle is in XZ plane ([-0.5,0.5]x[-0.5,0.5])
                 # Rotate 90° around X to convert XY→XZ (-90°: normal to -z), scale by 2 to match Mitsuba's [-1,1] range
                 angle = -90 if flip else 90

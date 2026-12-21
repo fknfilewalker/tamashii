@@ -92,9 +92,10 @@ namespace shapes {
         public IFilm<Real, 4>* film;
         public Texture<Spectrum<Real>> emission;
         public b32 two_sided;
+        public Texture<v3<Real>> normal_map; // tangent space, factor (s, s, 1) scales its slope
         public no_diff DiffTensor<v3<Real>, 1> positions;
         public no_diff Tensor<v3<Real>, 1> normals;
-        public no_diff Tensor<v4<Real>, 1> tangents; // per triangle corner: +u, w bitangent side (0: per triangle)
+        public no_diff Tensor<v4<Real>, 1> tangents; // per triangle corner: +u, w bitangent side
         public no_diff Tensor<v2<Real>, 1> texcoords_0;
         public no_diff Tensor<Real, 1> barycentric_areas;
         public no_diff Tensor<uint3, 1> indices;   // one uint3 element per triangle
@@ -106,6 +107,7 @@ namespace shapes {
             this.film = nullptr;
             this.emission = Texture<Spectrum<Real>>(Spectrum<Real>(Real(0)));
             this.two_sided = false;
+            this.normal_map = Texture<v3<Real>>(v3<Real>(Real(1)));
             this.positions = DiffTensor<v3<Real>, 1>();
             this.normals = Tensor<v3<Real>, 1>();
             this.tangents = Tensor<v4<Real>, 1>();
@@ -128,6 +130,7 @@ namespace shapes {
         public bool has_normals() { return normals.is_valid(); }
         public bool has_tangents() { return tangents.is_valid(); }
         public bool has_texcoords() { return texcoords_0.is_valid(); }
+        public bool has_normal_map() { return has_texcoords() && has_tangents() && normal_map.has_texture(); }
         public bool has_neighbors() { return neighbors.is_valid(); }
         public bool has_dpositions() { return positions.has_grad(); }
 
@@ -214,9 +217,41 @@ namespace shapes {
             return sp;
         }
 
+        // Normal mapped shading frame seen from wi; the map's +y is image up (-v)
+        [Differentiable, PreferRecompute]
+        public Frame<Real> mapped_frame(SurfacePoint<Real> sp, uint primitive, Transform<Real> t, v3<Real> wi) {
+            let n0 = sp.frame.normal();
+            let corner = primitive * 3;
+            let tangent = interpolate(tangents[{corner}], tangents[{corner + 1}], tangents[{corner + 2}], sp.attribute);
+            var u = mul(tangent.xyz, m3x3<Real>(t.forward));
+            u = u - n0 * dot(n0, u);
+            if (dot(u, u) < Real(1e-12)) return sp.frame;
+            u = normalize(u);
+
+            // the map is relative to the vertex normals: n0 may face away from them, as on mirrored objects
+            let mirror = determinant(m3x3<Real>(t.forward)) < Real(0) ? Real(-1) : Real(1);
+            var side = mirror;
+            if (has_normals()) {
+                let indices = get_indices(primitive);
+                let normal = interpolate(normals[{indices.x}], normals[{indices.y}], normals[{indices.z}], sp.attribute);
+                side = dot(mul(normal, transpose(m3x3<Real>(t.inverse))), n0) < Real(0) ? Real(-1) : Real(1);
+            }
+            let m = Real(2) * normal_map.sample(sp.uv) - normal_map.factor; // factor * (2 texel - 1)
+            var n = side * m.x * u + mirror * tangent.w * m.y * cross(n0, u) + m.z * n0;
+            if (dot(n, n) < Real(1e-12)) return sp.frame;
+            n = normalize(n);
+            // wi behind it: mirror about the unmapped normal
+            if (dot(wi, n0) * dot(wi, n) <= Real(0)) n = Real(2) * dot(n, n0) * n0 - n;
+            return Frame<Real>(n);
+        }
+
         [Differentiable, PreferRecompute] public SurfaceInteraction<Real> _surface_interaction(Ray<Real> ray, uint32_t primitive, v2<Real> attribute, Transform<Real> transform = Transform<Real>::identity()) {
             var sp = surface_point(primitive, attribute, transform);
             let geo_normal_world = sp.frame.to_world(sp.geometric_normal);
+            if (has_normal_map()) {
+                sp.frame = mapped_frame(sp, primitive, to_world.to_transform() * transform, -ray.direction);
+                sp.geometric_normal = sp.frame.to_local(geo_normal_world);
+            }
             if (dot(ray.direction, geo_normal_world) > Real(0)) {
                 sp.frame = Frame<Real>(-sp.frame.normal());
                 sp.geometric_normal = sp.frame.to_local(geo_normal_world);

@@ -123,9 +123,12 @@ class Mesh(Shape):
                  colors: npt.NDArray[np.float32]=np.array([], dtype=np.float32),
                  emission: core.Texture[spy.float3]=core.Texture(spy.float3(0.0)), 
                  two_sided: bool=False,
+                 normal_map: core.Texture[spy.float3] | None=None,
                  to_world: core.Transform=core.Transform(), 
                  mask: int=0xFF,
                  name: str=""):
+        """normal_map: tangent space, stored values with +y up, needs texcoords; its factor (s, s, 1)
+        scales the slope."""
         assert len(vertices), "Mesh needs at least one vertex"
         self.name = name
         self.mask = mask
@@ -140,6 +143,7 @@ class Mesh(Shape):
         self.colors = colors
         self.emission = emission
         self.two_sided = two_sided
+        self.normal_map = normal_map
 
         self._update_topology()
 
@@ -208,6 +212,9 @@ class Mesh(Shape):
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
         self.emission.set(cursor.emission)
         cursor.two_sided = self.two_sided
+        if self.normal_map is not None and len(self.texcoords) and not len(self.tangents):
+            self.tangents = topology.triangle_tangents(self.vertices, self.normals, self.texcoords, self.indices).reshape(-1)
+        (self.normal_map or core.Texture(spy.float3(1.0))).set(cursor.normal_map)
         # cursor.colors = 0
         self.positions = core.upload_tensor(program, cursor, "positions", self.positions, self.vertices.reshape(-1, 3), "float3")
         self.ibuffer = core.upload_tensor(program, cursor, "indices", self.ibuffer, self.indices.reshape(-1, 3), "uint3")

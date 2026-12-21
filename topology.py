@@ -1,7 +1,7 @@
 """Triangle mesh topology on plain arrays; no indices: every three vertices are a triangle.
 
 Normal map tangents are per triangle corner: xyz along +u, w the bitangent side, b = w cross(n, t)
-pointing to -v (image up); w = 0 takes it from each triangle's uvs."""
+pointing to -v (image up)."""
 import numpy as np
 import numpy.typing as npt
 
@@ -150,17 +150,29 @@ def _average(dpdu, P, N, target, count):
     return result
 
 
+def triangle_tangents(positions: npt.ArrayLike, normals: npt.ArrayLike, texcoords: npt.ArrayLike, indices: npt.ArrayLike) -> npt.NDArray[np.float32]:
+    """One tangent per triangle; normals may be empty. 0 where the uvs have no area."""
+    p, n, uv, tri = _inputs(positions, normals, texcoords, indices)
+    P = p[tri]
+    area, dpdu, _ = _uv_gradients(P, uv[tri])
+    face = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+    facing = _dot(n[tri].sum(axis=1), face) if len(n) else 1
+    side = np.where(area * facing >= 0, np.float32(-1), np.float32(1))
+    return np.repeat(np.c_[_normalize(dpdu * np.sign(area)[:, None]), side], 3, axis=0)
+
+
 def angle_weighted_tangents(positions: npt.ArrayLike, normals: npt.ArrayLike, texcoords: npt.ArrayLike, indices: npt.ArrayLike) -> npt.NDArray[np.float32]:
     """One tangent per vertex, averaged over its triangles by corner angle; the bitangent side is per
-    triangle (w = 0). Matches Mitsuba's Mesh::compute_tangents."""
+    triangle. Matches Mitsuba's Mesh::compute_tangents."""
     p, n, uv, tri = _inputs(positions, normals, texcoords, indices)
     P, N = p[tri], n[tri]
-    area, dpdu, _ = _uv_gradients(P, uv[tri])
+    corners = triangle_tangents(positions, normals, texcoords, indices).reshape(-1, 3, 4)
     has_surface = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]).any(axis=1)
-    target = np.where(((area != 0) & has_surface)[:, None], tri, -1)
-    tangents = _normalize(_average(_normalize(dpdu * np.sign(area)[:, None]), P, N, target, len(p)))
-    corners = tangents[tri].reshape(-1, 3)  # 0: the shader takes dp/du
-    return np.pad(corners, ((0, 0), (0, 1)))
+    target = np.where((corners[:, 0, :3].any(axis=1) & has_surface)[:, None], tri, -1)
+    tangents = _normalize(_average(corners[:, 0, :3], P, N, target, len(p)))[tri]
+    averaged = tangents.any(axis=2)
+    corners[averaged, :3] = tangents[averaged]
+    return corners.reshape(-1, 4)
 
 
 def _mikk_neighbors(welded: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]:
