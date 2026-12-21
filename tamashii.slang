@@ -21,6 +21,9 @@ module tamashii;
 #ifndef TAMASHII_FILM_INTERFACE_SIZE
 #define TAMASHII_FILM_INTERFACE_SIZE 112
 #endif
+#ifndef TAMASHII_MEDIUM_INTERFACE_SIZE
+#define TAMASHII_MEDIUM_INTERFACE_SIZE 128
+#endif
 
 public struct settings {
     public static const uint32_t interface_header_size = 16;
@@ -31,6 +34,7 @@ public struct settings {
     public static const uint32_t bsdf_interface_size = TAMASHII_BSDF_INTERFACE_SIZE;
     public static const uint32_t integrator_interface_size = TAMASHII_INTEGRATOR_INTERFACE_SIZE;
     public static const uint32_t film_interface_size = TAMASHII_FILM_INTERFACE_SIZE;
+    public static const uint32_t medium_interface_size = TAMASHII_MEDIUM_INTERFACE_SIZE;
 };
 
 __include "types.slang";
@@ -50,6 +54,9 @@ __include "bsdfs/dielectric.slang";
 __include "bsdfs/plastic.slang";
 __include "bsdfs/conductor.slang";
 __include "bsdfs/null.slang";
+
+__include "medium.slang";
+__include "media/homogeneous.slang";
 
 __include "rfilter.slang";
 __include "rfilters/box.slang";

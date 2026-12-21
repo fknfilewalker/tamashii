@@ -680,6 +680,24 @@ public struct RaySample<Real : floating_point> : IDifferentiable {
 public struct SurfaceInteraction<Real : floating_point> : IDifferentiable {
     public SurfacePoint<Real> sp;
     public v3<Real> wi; // in local frame
+
+    // A scattering in a medium: no surface, marked by a zero geometric normal
+    [Differentiable]
+    public static SurfaceInteraction<Real> medium(v3<Real> position) {
+        SurfaceInteraction<Real> si;
+        si.sp.position = position;
+        si.sp.area = Real(0);
+        si.sp.frame = Frame<Real>(v3<Real>(Real(0), Real(0), Real(1)));
+        si.sp.geometric_normal = v3<Real>(Real(0));
+        si.sp.emission = Spectrum<Real>(Real(0));
+        si.sp.primitive = 0;
+        si.sp.uv = v2<Real>(Real(0));
+        si.sp.attribute = v2<Real>(Real(0));
+        si.wi = v3<Real>(Real(0), Real(0), Real(1));
+        return si;
+    }
+
+    public bool in_medium() { return all(sp.geometric_normal == v3<Real>(Real(0))); }
 };
 
 public struct EdgeSamplePixel<Real : floating_point> : IDifferentiable {
