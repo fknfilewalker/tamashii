@@ -93,8 +93,12 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
             assert primitive.mode == pygltflib.TRIANGLES, "Only triangle primitives are supported"
             indices = load_accessor(primitive.indices).flatten().astype(np.uint32)
             vertices = load_accessor(primitive.attributes.POSITION).flatten()
-            texcoords = load_accessor(primitive.attributes.TEXCOORD_0).flatten() if primitive.attributes.TEXCOORD_0 is not None else {}
-            meshes[-1].append(shapes.Mesh(name=f"{mesh.name}_{i}", bsdf=primitive.material, vertices=vertices, indices=indices, texcoords=texcoords))
+            attributes = primitive.attributes
+            none = np.zeros(0, dtype=np.float32)
+            texcoords = load_accessor(attributes.TEXCOORD_0).flatten() if attributes.TEXCOORD_0 is not None else none
+            normals = load_accessor(attributes.NORMAL).flatten() if attributes.NORMAL is not None else none
+            meshes[-1].append(shapes.Mesh(name=f"{mesh.name}_{i}", bsdf=primitive.material, vertices=vertices, indices=indices,
+                                          normals=normals, texcoords=texcoords))
 
     lights = []
     if scene.extensions:

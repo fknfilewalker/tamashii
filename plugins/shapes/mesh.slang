@@ -94,6 +94,7 @@ namespace shapes {
         public b32 two_sided;
         public no_diff DiffTensor<v3<Real>, 1> positions;
         public no_diff Tensor<v3<Real>, 1> normals;
+        public no_diff Tensor<v4<Real>, 1> tangents; // per triangle corner: +u, w bitangent side (0: per triangle)
         public no_diff Tensor<v2<Real>, 1> texcoords_0;
         public no_diff Tensor<Real, 1> barycentric_areas;
         public no_diff Tensor<uint3, 1> indices;   // one uint3 element per triangle
@@ -107,6 +108,7 @@ namespace shapes {
             this.two_sided = false;
             this.positions = DiffTensor<v3<Real>, 1>();
             this.normals = Tensor<v3<Real>, 1>();
+            this.tangents = Tensor<v4<Real>, 1>();
             this.texcoords_0 = Tensor<v2<Real>, 1>();
             this.barycentric_areas = Tensor<Real, 1>();
             this.indices = Tensor<uint3, 1>();
@@ -124,6 +126,7 @@ namespace shapes {
             else return vertex_count() / 3u;
         }
         public bool has_normals() { return normals.is_valid(); }
+        public bool has_tangents() { return tangents.is_valid(); }
         public bool has_texcoords() { return texcoords_0.is_valid(); }
         public bool has_neighbors() { return neighbors.is_valid(); }
         public bool has_dpositions() { return positions.has_grad(); }

@@ -2,6 +2,7 @@ from __future__ import annotations
 from abc import abstractmethod
 from tamashii._spy import spy
 import tamashii.core as core
+import tamashii.topology as topology
 import numpy as np
 import numpy.typing as npt
 import tamashii.emitters as emitters
@@ -118,6 +119,7 @@ class Mesh(Shape):
                  indices: npt.NDArray[np.uint32]=np.array([], dtype=np.uint32),
                  normals: npt.NDArray[np.uint32]=np.array([], dtype=np.uint32),
                  texcoords: npt.NDArray[np.uint32]=np.array([], dtype=np.uint32),
+                 tangents: npt.NDArray[np.float32]=np.array([], dtype=np.float32),
                  colors: npt.NDArray[np.float32]=np.array([], dtype=np.float32),
                  emission: core.Texture[spy.float3]=core.Texture(spy.float3(0.0)), 
                  two_sided: bool=False,
@@ -134,46 +136,12 @@ class Mesh(Shape):
         self.indices = indices
         self.normals = normals
         self.texcoords = texcoords
+        self.tangents = tangents
         self.colors = colors
-        self.vertex_count = len(vertices)//3
         self.emission = emission
         self.two_sided = two_sided
-        self.index_count = len(indices)
 
-        verts = vertices.reshape(-1, 3)
-        self.aabb_min = spy.float3(*verts.min(axis=0))
-        self.aabb_max = spy.float3(*verts.max(axis=0))
-
-        primitive_count = self.index_count // 3 if self.index_count > 0 else self.vertex_count // 3
-        triangles = (self.indices[:primitive_count * 3] if self.index_count > 0
-                     else np.arange(primitive_count * 3)).astype(np.int64).reshape(-1, 3)
-        v0, v1, v2 = verts[triangles[:, 0]], verts[triangles[:, 1]], verts[triangles[:, 2]]
-        area = np.linalg.norm(np.cross(v1 - v0, v2 - v0), axis=1) * 0.5
-        self.barycentric_areas = np.bincount(triangles.reshape(-1), weights=np.repeat(area / 3.0, 3),
-                                             minlength=self.vertex_count).astype(np.float32)
-
-        # Build neighbor adjacency: for each triangle, find the neighboring triangle
-        # sharing each edge. neighbors[i] = (n01, n12, n20) where:
-        #   n01 = triangle sharing edge (v0, v1), or -1
-        #   n12 = triangle sharing edge (v1, v2), or -1
-        #   n20 = triangle sharing edge (v2, v0), or -1
-        # On an edge shared by more triangles, the first one (in triangle, edge order) links
-        # to the last and every later one links to the first.
-        a, b = triangles, np.roll(triangles, -1, axis=1)
-        low, high = np.minimum(a, b).reshape(-1), np.maximum(a, b).reshape(-1)
-        half_edges = np.arange(len(low))  # triangle * 3 + edge
-        order = np.lexsort((half_edges, high, low))
-        starts = np.ones(len(order), dtype=bool)
-        starts[1:] = (low[order][1:] != low[order][:-1]) | (high[order][1:] != high[order][:-1])
-        group_starts = np.flatnonzero(starts)
-        group_ends = np.append(group_starts[1:], len(order))
-        first, last = order[group_starts], order[group_ends - 1]
-        neighbors = np.full(len(low), -1, dtype=np.int32)
-        later = ~starts
-        neighbors[order[later]] = first[np.cumsum(starts) - 1][later] // 3
-        shared = group_ends - group_starts >= 2
-        neighbors[first[shared]] = last[shared] // 3
-        self.neighbors = neighbors
+        self._update_topology()
 
         # GPU vertex positions; attach gradients with spy's own API when needed:
         #   mesh.positions = mesh.positions.with_grads(zero=True)
@@ -181,147 +149,33 @@ class Mesh(Shape):
         self.ibuffer: spy.Tensor | None = None
         self.nbuffer: spy.Tensor | None = None
         self.tcbuffer: spy.Tensor | None = None
+        self.tbuffer: spy.Tensor | None = None
         self.babuffer: spy.Tensor | None = None
         self.neighbuffer: spy.Tensor | None = None
 
-    def subdivide(self, levels: int = 1, catmull_clark: bool = True):
-        """
-        Subdivides the mesh. 
-        If catmull_clark=True, implements Loop Subdivision (Catmull-Clark equivalent for triangles).
-        If catmull_clark=False, implements simple linear subdivision (adds geometry without smoothing).
-        """
+    def _update_topology(self):
+        vertices = self.vertices.reshape(-1, 3)
+        self.vertex_count, self.index_count = len(vertices), len(self.indices)
+        self.aabb_min = spy.float3(*vertices.min(axis=0))
+        self.aabb_max = spy.float3(*vertices.max(axis=0))
+        triangles = topology.triangles(self.indices, len(vertices))
+        self.barycentric_areas = topology.vertex_areas(vertices, triangles)
+        self.neighbors = topology.neighbors(triangles).reshape(-1)
 
-        if levels <= 0:
-            return
-
-        for level in range(levels):
-            # 1. Reshape current vertices and ensure mesh is indexed
-            V = self.vertices.reshape(-1, 3)
-            if self.index_count > 0:
-                T = self.indices.reshape(-1, 3)
-            else:
-                T = np.arange(self.vertex_count, dtype=np.uint32).reshape(-1, 3)
-                
-            num_v = V.shape[0]
-            num_t = T.shape[0]
-            
-            edge_to_new_v = {}
-            new_vertices = []
-            
-            # Adjacency tracking for original vertex updates
-            adj = [set() for _ in range(num_v)]
-            boundary_edges = [[] for _ in range(num_v)]
-            
-            # 2. Compute new edge vertices and build adjacency lists
-            for i in range(num_t):
-                for e in range(3):
-                    vA = int(T[i, e])
-                    vB = int(T[i, (e + 1) % 3])
-                    vC = int(T[i, (e + 2) % 3])
-                    
-                    adj[vA].add(vB)
-                    adj[vB].add(vA)
-                    
-                    key = (min(vA, vB), max(vA, vB))
-                    if key not in edge_to_new_v:
-                        neighbor_tri = self.neighbors[i * 3 + e]
-                        
-                        if catmull_clark and neighbor_tri != -1:
-                            # Smoothed interior edge rule
-                            nT = T[neighbor_tri]
-                            vD = int([v for v in nT if v != vA and v != vB][0])
-                            new_v = 0.375 * (V[vA] + V[vB]) + 0.125 * (V[vC] + V[vD])
-                        else:
-                            # Linear midpoint rule (used for boundaries, or if catmull_clark=False)
-                            new_v = 0.5 * (V[vA] + V[vB])
-                            
-                        if neighbor_tri == -1:
-                            boundary_edges[vA].append(vB)
-                            boundary_edges[vB].append(vA)
-                            
-                        edge_to_new_v[key] = num_v + len(new_vertices)
-                        new_vertices.append(new_v)
-                        
-            # 3. Compute smoothed positions for original vertices
-            updated_V = np.zeros_like(V)
-            for v in range(num_v):
-                if not catmull_clark:
-                    # Keep original positions for simple linear subdivision
-                    updated_V[v] = V[v]
-                elif len(boundary_edges[v]) >= 2:
-                    # Boundary vertex rule
-                    b1, b2 = boundary_edges[v][:2]
-                    updated_V[v] = 0.75 * V[v] + 0.125 * (V[b1] + V[b2])
-                else:
-                    # Interior vertex rule
-                    n = len(adj[v])
-                    if n > 0:
-                        beta = (1.0 / n) * (0.625 - (0.375 + 0.25 * np.cos(2.0 * np.pi / n))**2)
-                        neighbor_sum = np.sum([V[nb] for nb in adj[v]], axis=0)
-                        updated_V[v] = (1.0 - n * beta) * V[v] + beta * neighbor_sum
-                    else:
-                        updated_V[v] = V[v]
-                        
-            # Combine original updated vertices with newly generated edge vertices
-            if new_vertices:
-                all_V = np.vstack([updated_V, np.array(new_vertices, dtype=np.float32)])
-            else:
-                all_V = updated_V
-
-            # 4. Form new triangles (1 original -> 4 new)
-            new_T = []
-            for i in range(num_t):
-                v0, v1, v2 = int(T[i, 0]), int(T[i, 1]), int(T[i, 2])
-                e01 = edge_to_new_v[(min(v0, v1), max(v0, v1))]
-                e12 = edge_to_new_v[(min(v1, v2), max(v1, v2))]
-                e20 = edge_to_new_v[(min(v2, v0), max(v2, v0))]
-                
-                new_T.extend([
-                    [v0, e01, e20],
-                    [v1, e12, e01],
-                    [v2, e20, e12],
-                    [e01, e12, e20]
-                ])
-                
-            self.vertices = all_V.flatten()
-            self.indices = np.array(new_T, dtype=np.uint32).flatten()
-            self.vertex_count = len(all_V)
-            self.index_count = len(self.indices)
-            
-            # 5. Rebuild neighbor adjacency for the new geometry
-            primitive_count = self.index_count // 3
-            self.neighbors = np.full((primitive_count, 3), -1, dtype=np.int32)
-            edge_map = {}
-            for i in range(primitive_count):
-                tri_indices = (int(self.indices[i*3]), int(self.indices[i*3+1]), int(self.indices[i*3+2]))
-                for e in range(3):
-                    a, b = tri_indices[e], tri_indices[(e + 1) % 3]
-                    key = (min(a, b), max(a, b))
-                    if key in edge_map:
-                        other_tri, other_edge = edge_map[key]
-                        self.neighbors[i, e] = other_tri
-                        self.neighbors[other_tri, other_edge] = i
-                    else:
-                        edge_map[key] = (i, e)
-            self.neighbors = self.neighbors.flatten()
-
-        # 6. Finalize bounds and recompute barycentric areas
-        verts = self.vertices.reshape(-1, 3)
-        self.aabb_min = spy.float3(*verts.min(axis=0))
-        self.aabb_max = spy.float3(*verts.max(axis=0))
-        
-        self.barycentric_areas = np.zeros(self.vertex_count, dtype=np.float32)
-        primitive_count = self.index_count // 3
-        for i in range(primitive_count):
-            idx0, idx1, idx2 = self.indices[i*3], self.indices[i*3+1], self.indices[i*3+2]
-            v0, v1, v2 = verts[idx0], verts[idx1], verts[idx2]
-            
-            area = np.linalg.norm(np.cross(v1 - v0, v2 - v0)) * 0.5
-            area_third = area / 3.0
-            
-            self.barycentric_areas[idx0] += area_third
-            self.barycentric_areas[idx1] += area_third
-            self.barycentric_areas[idx2] += area_third
+    def subdivide(self, levels: int = 1, smooth: bool = True):
+        """Splits each triangle into four, levels times: Loop subdivision, or flat without smooth.
+        Vertices a file doubles (uv seams, hard edges) are borders and stay creased."""
+        vertices, triangles = self.vertices.reshape(-1, 3), topology.triangles(self.indices, self.vertex_count)
+        for _ in range(levels):
+            count = len(vertices)
+            vertices, triangles, edges = topology.subdivide(vertices, triangles, smooth)
+            for name in ("normals", "texcoords", "colors"):
+                setattr(self, name, topology.split_vertices(getattr(self, name), edges, count))
+            self.tangents = topology.split_corners(self.tangents, 4)
+        self.vertices, self.indices = vertices.reshape(-1), triangles.astype(np.uint32).reshape(-1)
+        if smooth and len(self.normals):
+            self.normals = topology.vertex_normals(vertices, triangles).reshape(-1)
+        self._update_topology()
 
     @staticmethod
     def from_file(bsdf: int, 
@@ -359,6 +213,7 @@ class Mesh(Shape):
         self.ibuffer = core.upload_tensor(program, cursor, "indices", self.ibuffer, self.indices.reshape(-1, 3), "uint3")
         self.nbuffer = core.upload_tensor(program, cursor, "normals", self.nbuffer, self.normals.reshape(-1, 3), "float3")
         self.tcbuffer = core.upload_tensor(program, cursor, "texcoords_0", self.tcbuffer, self.texcoords.reshape(-1, 2), "float2")
+        self.tbuffer = core.upload_tensor(program, cursor, "tangents", self.tbuffer, self.tangents.reshape(-1, 4), "float4")
         self.babuffer = core.upload_tensor(program, cursor, "barycentric_areas", self.babuffer, self.barycentric_areas.reshape(-1, 1), "float")
         self.neighbuffer = core.upload_tensor(program, cursor, "neighbors", self.neighbuffer, self.neighbors.reshape(-1, 3), "int3")
 
