@@ -158,7 +158,20 @@ class Conductor(Bsdf):
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
         pass
 
+class Null(Bsdf):
+    """An index-matched boundary: light passes straight through. Bounds media (shape interior/exterior)."""
+
+    def __init__(self, name: str=""):
+        self.name = name
+
+    def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
+        pass
+
+    def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
+        pass
+
 core.register_plugin(Diffuse, "bsdfs::Diffuse<float>")
 core.register_plugin(Plastic, "bsdfs::Plastic<float>")
 core.register_plugin(Dielectric, "bsdfs::Dielectric<float>")
 core.register_plugin(Conductor, "bsdfs::Conductor<float>")
+core.register_plugin(Null, "bsdfs::Null<float>")

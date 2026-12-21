@@ -49,6 +49,7 @@ __include "bsdfs/diffuse.slang";
 __include "bsdfs/dielectric.slang";
 __include "bsdfs/plastic.slang";
 __include "bsdfs/conductor.slang";
+__include "bsdfs/null.slang";
 
 __include "rfilter.slang";
 __include "rfilters/box.slang";
