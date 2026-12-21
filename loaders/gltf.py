@@ -2,6 +2,7 @@
 import copy
 import math
 import pathlib
+import warnings
 import numpy as np
 import pygltflib
 from tamashii._spy import spy
@@ -36,11 +37,14 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
 
     bsdf_list = [] # aka materials
     for material in scene.materials:
-        diffuse_color = material.pbrMetallicRoughness.baseColorFactor[0:3]
+        pbr = material.pbrMetallicRoughness or pygltflib.PbrMetallicRoughness()
+        diffuse_color = pbr.baseColorFactor[0:3]
         diffuse_texture = None
-        if material.pbrMetallicRoughness.baseColorTexture is not None:
-            diffuse_texture = texture_list[material.pbrMetallicRoughness.baseColorTexture.index]
+        if pbr.baseColorTexture is not None:
+            diffuse_texture = texture_list[pbr.baseColorTexture.index]
         bsdf_list.append(bsdfs.Diffuse(name=material.name, reflectance=core.Texture(diffuse_color, diffuse_texture)))
+    if any(primitive.material is None for mesh in scene.meshes for primitive in mesh.primitives):
+        bsdf_list.append(bsdfs.Diffuse(name="default", reflectance=core.Texture(spy.float3(1.0))))  # last
     _bsdfs = core.ResourceBuffer(program, bsdf_list)
     _bsdfs.upload()
 
@@ -97,7 +101,7 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
             none = np.zeros(0, dtype=np.float32)
             texcoords = load_accessor(attributes.TEXCOORD_0).flatten() if attributes.TEXCOORD_0 is not None else none
             normals = load_accessor(attributes.NORMAL).flatten() if attributes.NORMAL is not None else none
-            meshes[-1].append(shapes.Mesh(name=f"{mesh.name}_{i}", bsdf=primitive.material, vertices=vertices, indices=indices,
+            meshes[-1].append(shapes.Mesh(name=f"{mesh.name}_{i}", bsdf=primitive.material if primitive.material is not None else len(bsdf_list) - 1, vertices=vertices, indices=indices,
                                           normals=normals, texcoords=texcoords))
 
     lights = []
@@ -106,15 +110,18 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
             for light in scene.extensions['KHR_lights_punctual']['lights']:
                 match light['type']:
                     case 'point':
-                        intensity = light['intensity']
+                        intensity = light.get('intensity', 1.0)
                         if True: # as_candela
                             # candela (lm/sr) to watt
                             candela = intensity
                             lumen = candela * math.pi * 4.0
                             watt = lumen / 683.0
                             intensity = watt
-                        color = spy.float3(light['color'][0], light['color'][1], light['color'][2])
-                        lights.append(emitters.Point(name=light['name'], color=color, profile=core.Texture[float](intensity)))
+                        color = spy.float3(*light.get('color', (1.0, 1.0, 1.0)))
+                        lights.append(emitters.Point(name=light.get('name', ''), color=color, profile=core.Texture[float](intensity)))
+                    case _:
+                        warnings.warn(f"{file.name}: {light['type']} light ignored", stacklevel=2)
+                        lights.append(None)  # nodes name lights by index
         if 'EXT_lights_ies' in scene.extensions:
             for light in scene.extensions['EXT_lights_ies']['lights']:
                 #TODO
