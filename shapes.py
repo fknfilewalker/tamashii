@@ -33,6 +33,7 @@ class Shape(core.Interface):
     mask: int = 0xFF
     bsdf: int
     emission: core.Texture[spy.float3]  # radiance
+    two_sided: bool = False  # emits from both sides
     to_world: 'spy.float4x4'
     to_world_tensor: spy.Tensor | None = None
 
@@ -49,6 +50,7 @@ class Rectangle(Shape):
                  bsdf: int, 
                  scale: 'spy.float2param'=spy.float2(1.0),
                  emission: core.Texture[spy.float3]=core.Texture(spy.float3(0.0)), 
+                 two_sided: bool=False,
                  to_world: core.Transform=core.Transform(), 
                  mask: int=0xFF,
                  name: str=""):
@@ -58,11 +60,13 @@ class Rectangle(Shape):
         self.bsdf = bsdf
         self.film = 0
         self.emission = emission
+        self.two_sided = two_sided
 
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         cursor.bsdf = self.bsdf
         cursor.film = self.film
         self.emission.set(cursor.emission)
+        cursor.two_sided = self.two_sided
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
         bounds = self.local_bounds()
         cursor.aabb.min, cursor.aabb.max = bounds.min, bounds.max
@@ -79,6 +83,7 @@ class Sphere(Shape):
                  bsdf: int, 
                  radius: float=0.5, 
                  emission: core.Texture[spy.float3]=core.Texture(spy.float3(0.0)), 
+                 two_sided: bool=False,
                  to_world: core.Transform=core.Transform(), 
                  mask: int=0xFF,
                  name: str=""):
@@ -88,10 +93,12 @@ class Sphere(Shape):
         self.bsdf = bsdf
         self.film = 0
         self.emission = emission
+        self.two_sided = two_sided
 
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         cursor.bsdf = self.bsdf
         self.emission.set(cursor.emission)
+        cursor.two_sided = self.two_sided
         cursor.film = self.film
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
         bounds = self.local_bounds()
@@ -113,6 +120,7 @@ class Mesh(Shape):
                  texcoords: npt.NDArray[np.uint32]=np.array([], dtype=np.uint32),
                  colors: npt.NDArray[np.float32]=np.array([], dtype=np.float32),
                  emission: core.Texture[spy.float3]=core.Texture(spy.float3(0.0)), 
+                 two_sided: bool=False,
                  to_world: core.Transform=core.Transform(), 
                  mask: int=0xFF,
                  name: str=""):
@@ -129,6 +137,7 @@ class Mesh(Shape):
         self.colors = colors
         self.vertex_count = len(vertices)//3
         self.emission = emission
+        self.two_sided = two_sided
         self.index_count = len(indices)
 
         verts = vertices.reshape(-1, 3)
@@ -319,12 +328,14 @@ class Mesh(Shape):
                   file: str, *, 
                   to_world: 'spy.float4x4param'=spy.float4x4().identity(),
                   mask: int=0xFF,
+                  flip_normals: bool=False,
                   name: str=""):
         import trimesh
         mesh = trimesh.load(file)
         vertices = mesh.vertices.astype(np.float32).flatten()
-        indices = mesh.faces.astype(np.uint32).flatten()
-        normals = mesh.vertex_normals.astype(np.float32).flatten()
+        faces = mesh.faces[:, ::-1] if flip_normals else mesh.faces  # winding sets the geometric normal
+        indices = faces.astype(np.uint32).flatten()
+        normals = (-1.0 if flip_normals else 1.0) * mesh.vertex_normals.astype(np.float32).flatten()
         if hasattr(mesh.visual, 'uv'):
             texcoords = mesh.visual.uv.astype(np.float32).flatten()
         else:
@@ -342,6 +353,7 @@ class Mesh(Shape):
         cursor.film = self.film
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
         self.emission.set(cursor.emission)
+        cursor.two_sided = self.two_sided
         # cursor.colors = 0
         self.positions = core.upload_tensor(program, cursor, "positions", self.positions, self.vertices.reshape(-1, 3), "float3")
         self.ibuffer = core.upload_tensor(program, cursor, "indices", self.ibuffer, self.indices.reshape(-1, 3), "uint3")
@@ -365,18 +377,20 @@ class Mesh(Shape):
 
 class Instance(Shape):
     """Another placement of `shape`: shares its geometry buffers and BLAS, with its own
-    bsdf, emission, transform and mask (defaulting to the shape's)."""
+    bsdf, emission, sidedness, transform and mask (defaulting to the shape's)."""
 
     def __init__(self,
                  shape: Shape,
                  bsdf: int | None=None,
                  emission: core.Texture[spy.float3] | None=None,
+                 two_sided: bool | None=None,
                  to_world: core.Transform | None=None,
                  mask: int | None=None,
                  name: str=""):
         self.shape = shape
         self.bsdf = shape.bsdf if bsdf is None else bsdf
         self.emission = shape.emission if emission is None else emission
+        self.two_sided = shape.two_sided if two_sided is None else two_sided
         self.to_world = shape.to_world if to_world is None else spy.math.transpose(to_world)
         self.mask = shape.mask if mask is None else mask
         self.name = name
@@ -388,6 +402,7 @@ class Instance(Shape):
         self.shape.write(program, cursor)
         cursor.bsdf = self.bsdf
         self.emission.set(cursor.emission)
+        cursor.two_sided = self.two_sided
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
 
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):

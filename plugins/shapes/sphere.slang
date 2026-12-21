@@ -7,6 +7,7 @@ namespace shapes {
         public IBsdf<Real> *bsdf;
         public IFilm<Real, 4>* film;
         public Texture<Spectrum<Real>> emission;
+        public b32 two_sided;
 
         __init(Real radius = Real(0.5)) {
             this.to_world = DiffTensor<m4x4<Real>, 1>();
@@ -14,6 +15,7 @@ namespace shapes {
             this.bsdf = nullptr;
             this.film = nullptr;
             this.emission = Texture<Spectrum<Real>>(Spectrum<Real>(Real(0)));
+            this.two_sided = false;
         }
 
         public uint primitive_count() { return 1; }
@@ -42,6 +44,7 @@ namespace shapes {
             if (dot(ray.direction, geo_normal_world) > Real(0)) {
                 si.sp.frame = Frame<Real>(-si.sp.frame.normal());
                 si.sp.geometric_normal = si.sp.frame.to_local(geo_normal_world);
+                if (!two_sided) si.sp.emission = Spectrum<Real>(Real(0)); // inside
             }
             si.wi = si.sp.frame.to_local(-ray.direction);
             return si;
@@ -92,6 +95,17 @@ namespace shapes {
             var L = _center - si.sp.position;
             Real d = length(L);
             Real C = d * d - _radius * _radius;
+            if (C <= Real(1e-4) * _radius * _radius) { // inside or on it: uniform on the surface
+                DirectionSample<Real> ds;
+                ds.sp = surface_point(0, uv.xy, transform);
+                ds.direction = ds.sp.position - si.sp.position;
+                ds.distance = length(ds.direction);
+                ds.direction /= ds.distance;
+                ds.delta = false;
+                ds.pdf = warp::area_to_solid_angle(ds.sp.area, ds.distance, dot(ds.direction, ds.sp.frame.normal()));
+                if (!two_sided) ds.sp.emission = Spectrum<Real>(Real(0)); // seen from inside
+                return ds;
+            }
 
             L = normalize(L);
             Real cosTheta = sqrt(C) / d;
@@ -122,6 +136,10 @@ namespace shapes {
             let _radius = _transform[0][0] * Real(0.5);
             let _center = to_world.to_transform().forward[3].xyz;
             Real d = length(_center - si.sp.position);
+            if (d * d - _radius * _radius <= Real(1e-4) * _radius * _radius) { // inside or on it: uniform area pdf, from the ray
+                let n = normalize(si.sp.position + ds.direction * ds.distance - _center);
+                return warp::area_to_solid_angle(constants<Real>::four_pi * _radius * _radius, ds.distance, dot(ds.direction, n));
+            }
             Real cosTheta = safe_sqrt(d * d - _radius * _radius) / d;
             return warp::square_to_uniform_cone_pdf<false>(ds.direction, cosTheta);
         }

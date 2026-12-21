@@ -8,6 +8,7 @@ public dyn interface IShape<Real : atomicable_floating_point> {
     public property IBsdf<Real>* bsdf;
     public property IFilm<Real, 4>* film; // optional
     public property Texture<Spectrum<Real>> emission; // radiance
+    public property b32 two_sided; // emits from both sides
 
     /* Number of primitives in this shape */
     public uint primitive_count();

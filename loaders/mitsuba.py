@@ -65,6 +65,10 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
         value = value or ''
         return defaults.get(value[1:], value) if value.startswith('$') else value
 
+    def boolean(element, name: str) -> bool:
+        e = element.find(f"boolean[@name='{name}']") if element is not None else None
+        return e is not None and resolve(e.get('value', 'false')).lower() == 'true'
+
     def vec3(value: str | None) -> np.ndarray:
         vals = [float(x) for x in resolve(value).replace(',', ' ').split()]
         return np.array(vals * 3 if len(vals) == 1 else vals, dtype=np.float32)
@@ -197,23 +201,27 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
             if (emitter := child.find('emitter')) is not None:
                 val = emitter.find(".//rgb[@name='radiance']").get('value')
                 emission = spy.float3(*vec3(val))
+            # area lights emit along the normal; two_sided is ours, Mitsuba rejects it
+            two_sided = boolean(emitter, 'two_sided')
+            flip = boolean(child, 'flip_normals')
 
             if stype in ['obj', 'ply']:
                 filename = child.find(".//string[@name='filename']").get('value')
                 if id == '':
                     id = filename
-                mesh = shapes.Mesh.from_file(name=id, file=directory / filename, bsdf=bsdf_idx, to_world=parse_transform(child))
+                mesh = shapes.Mesh.from_file(name=id, file=directory / filename, bsdf=bsdf_idx, to_world=parse_transform(child), flip_normals=flip)
                 mesh.emission = core.Texture(emission)
-                face_normals = child.find("boolean[@name='face_normals']")
-                if face_normals is not None and resolve(face_normals.get('value', 'false')).lower() == 'true':
+                mesh.two_sided = two_sided
+                if boolean(child, 'face_normals'):
                     mesh.normals = np.zeros(0, dtype=np.float32)  # flat shading from the geometric normal
                 if len(mesh.texcoords) > 0:
                     mesh.texcoords[1::2] = 1.0 - mesh.texcoords[1::2]
                 shape_list.append(mesh)
             if stype == 'rectangle':
                 # Mitsuba rectangle is in XY plane ([-1,1]x[-1,1]), renderer rectangle is in XZ plane ([-0.5,0.5]x[-0.5,0.5])
-                # Rotate 90° around X to convert XY→XZ, scale by 2 to match Mitsuba's [-1,1] range
-                shape_list.append(shapes.Rectangle(name=id, emission=core.Texture(emission), scale=spy.float2(2), bsdf=bsdf_idx, to_world=core.Transform().multiply(parse_transform(child)).rotate(spy.math.quat_from_angle_axis(spy.math.radians(90), spy.float3(1,0,0)))))
+                # Rotate 90° around X to convert XY→XZ (-90°: normal to -z), scale by 2 to match Mitsuba's [-1,1] range
+                angle = -90 if flip else 90
+                shape_list.append(shapes.Rectangle(name=id, emission=core.Texture(emission), two_sided=two_sided, scale=spy.float2(2), bsdf=bsdf_idx, to_world=core.Transform().multiply(parse_transform(child)).rotate(spy.math.quat_from_angle_axis(spy.math.radians(angle), spy.float3(1,0,0)))))
             if spy.math.any(spy.math.gt(emission, spy.float3(0))):
                 emitter_list.append(emitters.Area(name=id, shape=len(shape_list)-1))
 

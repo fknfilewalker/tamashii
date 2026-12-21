@@ -7,6 +7,7 @@ namespace shapes {
         public IBsdf<Real>* bsdf;
         public IFilm<Real, 4>* film;
         public Texture<Spectrum<Real>> emission;
+        public b32 two_sided;
 
         __init(v2<Real> scale = v2<Real>(Real(1))) {
             this.to_world = DiffTensor<m4x4<Real>, 1>();
@@ -14,6 +15,7 @@ namespace shapes {
             this.bsdf = nullptr;
             this.film = nullptr;
             this.emission = Texture<Spectrum<Real>>(Spectrum<Real>(Real(0)));
+            this.two_sided = false;
         }
 
         public uint primitive_count() { return 2; }
@@ -47,6 +49,7 @@ namespace shapes {
             if (dot(ray.direction, geo_normal_world) > Real(0)) {
                 sp.frame = Frame<Real>(-sp.frame.normal());
                 sp.geometric_normal = sp.frame.to_local(geo_normal_world);
+                if (!two_sided) sp.emission = Spectrum<Real>(Real(0)); // back side
             }
             SurfaceInteraction<Real> si;
             si.sp = sp;
@@ -97,6 +100,7 @@ namespace shapes {
             ds.direction /= ds.distance;
             ds.delta = false;
             ds.pdf = warp::area_to_solid_angle(Real(primitive_count()) * ds.sp.area, ds.distance, dot(-ds.direction, ds.sp.frame.normal()));
+            if (!two_sided && dot(ds.direction, ds.sp.frame.normal()) > Real(0)) ds.sp.emission = Spectrum<Real>(Real(0)); // back side
             return ds;
         }
 

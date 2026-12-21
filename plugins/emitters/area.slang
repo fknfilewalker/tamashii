@@ -16,8 +16,15 @@ namespace emitters {
 
         [Differentiable] public RaySample<Real> sample_ray(v3<Real> uv_pos, v2<Real> uv_dir) {
             SurfaceSample<Real> ss = shape->sample_surface(uv_pos);
-            v3<Real> wo = warp::square_to_cosine_hemisphere<Real>(uv_dir);
-            let weight = ss.sp.emission * constants<Real>::pi / ss.pdf;
+            var weight = ss.sp.emission * constants<Real>::pi / ss.pdf;
+            bool back = false;
+            if (shape->two_sided) { // either side, chosen by half of uv_dir.x
+                back = uv_dir.x >= Real(0.5);
+                uv_dir.x = back ? uv_dir.x * Real(2) - Real(1) : uv_dir.x * Real(2);
+                weight *= Real(2);
+            }
+            var wo = warp::square_to_cosine_hemisphere<Real>(uv_dir);
+            if (back) wo.z = -wo.z;
             return { Ray<Real>(ss.sp.position, ss.sp.frame.to_world(wo)), weight };
         }
 

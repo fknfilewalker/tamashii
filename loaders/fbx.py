@@ -633,7 +633,8 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
                     mesh = shapes.Mesh(name=f"{name}_{slot}", bsdf=bsdf, vertices=vertices.reshape(-1), indices=indices,
                                        normals=normals.reshape(-1) if normals is not None else np.zeros(0, dtype=np.float32),
                                        texcoords=uvs.reshape(-1) if uvs is not None else np.zeros(0, dtype=np.float32),
-                                       emission=core.Texture(spy.float3(*emit)), to_world=to_world)
+                                       emission=core.Texture(spy.float3(*emit)), to_world=to_world,
+                                       two_sided=True)  # FBX does not say which side emits
                     shape_list.append(mesh)
                     built[key].append(mesh)
                     if emit.max() > 0:

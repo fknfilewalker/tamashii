@@ -91,6 +91,7 @@ namespace shapes {
         public Ptr<IBsdf<Real>> bsdf;
         public IFilm<Real, 4>* film;
         public Texture<Spectrum<Real>> emission;
+        public b32 two_sided;
         public no_diff DiffTensor<v3<Real>, 1> positions;
         public no_diff Tensor<v3<Real>, 1> normals;
         public no_diff Tensor<v2<Real>, 1> texcoords_0;
@@ -103,6 +104,7 @@ namespace shapes {
             this.bsdf = nullptr;
             this.film = nullptr;
             this.emission = Texture<Spectrum<Real>>(Spectrum<Real>(Real(0)));
+            this.two_sided = false;
             this.positions = DiffTensor<v3<Real>, 1>();
             this.normals = Tensor<v3<Real>, 1>();
             this.texcoords_0 = Tensor<v2<Real>, 1>();
@@ -215,6 +217,7 @@ namespace shapes {
             if (dot(ray.direction, geo_normal_world) > Real(0)) {
                 sp.frame = Frame<Real>(-sp.frame.normal());
                 sp.geometric_normal = sp.frame.to_local(geo_normal_world);
+                if (!two_sided) sp.emission = Spectrum<Real>(Real(0)); // back side
             }
             SurfaceInteraction<Real> si;
             si.sp = sp;
@@ -259,7 +262,9 @@ namespace shapes {
             ds.distance = length(ds.direction);
             ds.direction /= ds.distance;
             ds.delta = false;
-            ds.pdf = warp::area_to_solid_angle(Real(primitive_count()) * ds.sp.area, ds.distance, dot(-ds.direction, ds.sp.frame.to_world(ds.sp.geometric_normal)));
+            let geo_normal_world = ds.sp.frame.to_world(ds.sp.geometric_normal);
+            ds.pdf = warp::area_to_solid_angle(Real(primitive_count()) * ds.sp.area, ds.distance, dot(-ds.direction, geo_normal_world));
+            if (!two_sided && dot(ds.direction, geo_normal_world) > Real(0)) ds.sp.emission = Spectrum<Real>(Real(0)); // back side
             return ds;
         }
 

@@ -31,7 +31,7 @@ namespace bsdfs {
 
         [Differentiable]
         public Real pdf(SurfaceInteraction<Real> si, v3<Real> wo) {
-            return warp::square_to_cosine_hemisphere_pdf(wo);
+            return max(warp::square_to_cosine_hemisphere_pdf(wo), Real(0)); // 0 below, as eval
         }
     };
 }
