@@ -2,6 +2,7 @@
 
 Rendering framework built on [slangpy](https://github.com/shader-slang/slangpy).
 
+[![Path tracer example](examples/pt.webp)](examples/path_tracer.py)
 ```bash
 git clone --recursive https://github.com/fknfilewalker/tamashii.git
 uv pip install -e tamashii
