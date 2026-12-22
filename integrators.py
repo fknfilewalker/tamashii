@@ -60,6 +60,10 @@ class Ptracer(Integrator):
         pass
 
 
+class VolPtracer(Ptracer):
+    """Ptracer with participating media."""
+
+
 class AOV(Integrator):
     class Mode(IntEnum):
         Albedo = 0
@@ -85,4 +89,5 @@ class AOV(Integrator):
 core.register_plugin(Path, "integrators::Path")
 core.register_plugin(VolPath, "integrators::VolPath")
 core.register_plugin(Ptracer, "integrators::Ptracer")
+core.register_plugin(VolPtracer, "integrators::VolPtracer")
 core.register_plugin(AOV, "integrators::AOV")

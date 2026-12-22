@@ -82,6 +82,7 @@ __include "integrator.slang";
 __include "integrators/path.slang";
 __include "integrators/volpath.slang";
 __include "integrators/ptracer.slang";
+__include "integrators/volptracer.slang";
 __include "integrators/aov.slang";
 
 __include "colormap.slang";

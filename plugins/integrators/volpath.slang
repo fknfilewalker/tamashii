@@ -1,7 +1,6 @@
 implementing tamashii;
 
 namespace integrators {
-    // Path with participating media, primal only. A Null boundary neither scatters nor counts as depth
     public struct VolPath : IIntegrator {
         i32 max_depth;
         i32 rr_depth;
@@ -71,7 +70,7 @@ namespace integrators {
                             if (emitter_pdf > 0.0f && any(sample.sp.emission > 0.0f)) {
                                 let phase = medium->eval_phase(wi, sample.direction);
                                 Ray<float> shadowRay = { mi.sp.position, 0.0f, sample.direction, sample.distance - 0.001f };
-                                let tr = scene.transmittance(shadowRay, medium);
+                                let tr = transmittance(scene, shadowRay, medium);
                                 let weight = select(sample.delta, 1.0f, mis(emitter_pdf, phase));
                                 spectrum += rs.weight * sample.sp.emission * phase * tr * weight / emitter_pdf;
                             }
@@ -149,7 +148,7 @@ namespace integrators {
                         if (si.sides_agree(wo_local) && any(sample.sp.emission > 0.0f)) {
                             let bsdf_value = shape.bsdf->eval(si, wo_local);
                             if (any(bsdf_value > 0.0f)) {
-                                let tr = scene.transmittance(shadowRay, shape.next_medium(si, sample.direction, medium));
+                                let tr = transmittance(scene, shadowRay, shape.next_medium(si, sample.direction, medium));
                                 let weight = select(sample.delta, 1.0f, mis(emitter_pdf, shape.bsdf->pdf(si, wo_local)));
                                 spectrum += rs.weight * sample.sp.emission * bsdf_value * tr * weight / emitter_pdf;
                             }
@@ -172,6 +171,26 @@ namespace integrators {
                 if (max_depth > 0 && depth >= max_depth) break;
             }
             sensor.film().add(float4(spectrum, 1), int4(id, 0, 0));
+        }
+
+        // Light that gets along the ray: passes Null boundaries, any other surface blocks it
+        [Differentiable]
+        Spectrum<float> transmittance(IScene<float> scene, Ray<float> ray, IMedium<float>* medium) {
+            var tr = Spectrum<float>(1);
+            for (uint i = 0; i < 64; i++) {
+                if (!medium && scene.unoccluded(ray)) return tr;
+                HitInfo hit = scene.intersect(ray);
+                let t = hit.instance.is_none() ? ray.tmax : hit.t;
+                if (medium) tr *= medium->transmittance(ray, t);
+                if (hit.instance.is_none()) return tr;
+                IShape<float> shape = scene.shapes[hit.instance.index()];
+                if (!bsdfs::is_null(shape.bsdf)) return Spectrum<float>(0);
+                let si = shape.surface_interaction(ray, hit.primitive, hit.attribute);
+                medium = shape.next_medium(si, ray.direction, medium);
+                ray = { si.sp.position, 0.001f, ray.direction, ray.tmax - t };
+                if (ray.tmax <= ray.tmin) return tr;
+            }
+            return Spectrum<float>(0); // too many boundaries
         }
     };
 };
