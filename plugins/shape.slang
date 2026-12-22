@@ -10,6 +10,8 @@ public dyn interface IShape<Real : atomicable_floating_point> {
     public property Texture<Spectrum<Real>> emission; // radiance
     public property b32 two_sided; // emits from both sides
 
+    public bool is_emitter() { return any(this.emission.factor > Spectrum<Real>(Real(0))); }
+
     /* Number of primitives in this shape */
     public uint primitive_count();
     /* Returns the surface point for the given primitive and attribute */

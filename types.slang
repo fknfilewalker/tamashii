@@ -575,6 +575,9 @@ public enum class RenderMode {
 
 public struct HitMask {
     public static const uint32_t none = 0x00;
+    public static const uint32_t shapes = 0x01;
+    public static const uint32_t lights = 0x02; // shapes that are lights
+    public static const uint32_t sensors = 0x04; // shapes that are sensors
     public static const uint32_t all = 0xFF;
 };
 

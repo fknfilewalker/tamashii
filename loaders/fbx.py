@@ -611,7 +611,7 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
                     shape_list.append(shapes.Instance(mesh, to_world=to_world, name=name))
                     lo, hi = np.array(mesh.vertices).reshape(-1, 3).min(axis=0), np.array(mesh.vertices).reshape(-1, 3).max(axis=0)
                     bounds.append((lo + box * (hi - lo)) @ world[:3, :3].T + world[:3, 3])
-                    if spy.math.any(spy.math.gt(mesh.emission.factor, spy.float3(0))):
+                    if mesh.is_emitter():
                         emitter_list.append(emitters.Area(name=name, shape=len(shape_list) - 1))
                 continue
             geo = Geometry(doc.objects[geometry])

@@ -6,12 +6,16 @@ namespace integrators {
         i32 rr_depth;
         b32 emitter_samples;
         MIS mis;
+        b32 hide_emitters;
+        b32 hide_backfaces;
 
-        public __init(i32 max_depth = 0, i32 rr_depth = 3, bool emitter_samples = false, MIS mis = MIS::Power) {
+        public __init(i32 max_depth = 0, i32 rr_depth = 3, bool emitter_samples = false, MIS mis = MIS::Power, bool hide_emitters = false, bool hide_backfaces = false) {
             this.max_depth = max_depth;
             this.rr_depth = rr_depth;
             this.emitter_samples = emitter_samples;
             this.mis = mis;
+            this.hide_emitters = hide_emitters;
+            this.hide_backfaces = hide_backfaces;
         }
 
         [Differentiable]
@@ -34,12 +38,13 @@ namespace integrators {
             uint32_t depth = 0;
             [MaxIters(10)]
             while (true) {
-                HitInfo hit = scene.intersect(rs.ray); depth++;
+                let rflags = hide_backfaces && depth == 0 ? RAY_FLAG_CULL_BACK_FACING_TRIANGLES : RAY_FLAG_NONE;
+                HitInfo hit = scene.intersect(rs.ray, rflags, hide_emitters && depth == 0 ? HitMask::shapes : HitMask::all); depth++;
                 war::handle_intersection_discontinuity(scene, rs, rng, depth, prev_bsdf_delta); // Only AD
 
                 // Miss/Env Map
                 if (hit.instance.is_none()) {
-                    if (scene.environment_emitter) {
+                    if (scene.environment_emitter && !(hide_emitters && depth == 1)) {
                         let radiance = scene.environment_emitter.evaluate_hit(rs.ray, hit);
                         float weight = 1.0f;
                         if (nee && !prev_bsdf_delta) {

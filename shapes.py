@@ -1,5 +1,6 @@
 from __future__ import annotations
 from abc import abstractmethod
+from enum import IntFlag
 from tamashii._spy import spy
 import tamashii.core as core
 import tamashii.topology as topology
@@ -28,10 +29,16 @@ class AABB:
         return AABB(spy.float3(*(center - extent)), spy.float3(*(center + extent)))
 
 
+class HitMask(IntFlag):
+    Shapes = 0x01
+    Lights = 0x02
+    Sensors = 0x04
+
+
 class Shape(core.Interface):
     INTERFACE = "IShape<float>"
     blas: spy.AccelerationStructure | None = None
-    mask: int = 0xFF
+    mask: int | None = None  # None: Lights for area lights, else Shapes
     bsdf: int
     emission: core.Texture[spy.float3]  # radiance
     two_sided: bool = False  # emits from both sides
@@ -40,6 +47,14 @@ class Shape(core.Interface):
 
     def bounds(self) -> AABB:
         return self.local_bounds().transform(self.to_world)
+
+    def is_emitter(self) -> bool:
+        return spy.math.any(spy.math.gt(self.emission.factor, spy.float3(0.0)))
+
+    def hit_mask(self) -> int:
+        if self.mask is not None:
+            return self.mask
+        return HitMask.Lights if self.is_emitter() else HitMask.Shapes
 
     @abstractmethod
     def local_bounds(self) -> AABB:
@@ -53,7 +68,7 @@ class Rectangle(Shape):
                  emission: core.Texture[spy.float3]=core.Texture(spy.float3(0.0)), 
                  two_sided: bool=False,
                  to_world: core.Transform=core.Transform(), 
-                 mask: int=0xFF,
+                 mask: int | None=None,
                  name: str=""):
         self.name = name
         self.mask = mask
@@ -86,7 +101,7 @@ class Sphere(Shape):
                  emission: core.Texture[spy.float3]=core.Texture(spy.float3(0.0)), 
                  two_sided: bool=False,
                  to_world: core.Transform=core.Transform(), 
-                 mask: int=0xFF,
+                 mask: int | None=None,
                  name: str=""):
         self.name = name
         self.mask = mask
@@ -125,7 +140,7 @@ class Mesh(Shape):
                  two_sided: bool=False,
                  normal_map: core.Texture[spy.float3] | None=None,
                  to_world: core.Transform=core.Transform(), 
-                 mask: int=0xFF,
+                 mask: int | None=None,
                  name: str=""):
         """normal_map: tangent space, stored values with +y up, needs texcoords; its factor (s, s, 1)
         scales the slope."""
@@ -185,7 +200,7 @@ class Mesh(Shape):
     def from_file(bsdf: int, 
                   file: str, *, 
                   to_world: 'spy.float4x4param'=spy.float4x4().identity(),
-                  mask: int=0xFF,
+                  mask: int | None=None,
                   flip_normals: bool=False,
                   name: str=""):
         import trimesh
@@ -426,12 +441,15 @@ class AccelerationStructure:
                 hit_index = 0
             assert blas is not None, f"shape '{geometry.name}' has no BLAS, run update_blas first"
 
+            flags = spy.AccelerationStructureInstanceFlags.none
+            if spy.math.determinant(shape.to_world) < 0:  # mirrored: front stays the side of the normal
+                flags |= spy.AccelerationStructureInstanceFlags.triangle_front_counter_clockwise
             instance_list.write(i, {
                 "transform": spy.float3x4(spy.math.transpose(shape.to_world)),
                 "instance_id": i,
-                "instance_mask": shape.mask,
+                "instance_mask": int(shape.hit_mask()),
                 "instance_contribution_to_hit_group_index": hit_index,
-                "flags": spy.AccelerationStructureInstanceFlags.none,
+                "flags": flags,
                 "acceleration_structure": blas.handle,
             })
 

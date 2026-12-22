@@ -16,18 +16,22 @@ class Path(Integrator):
 
     def __init__(self,
                  max_depth: int = 0, rr_depth: int = 3, emitter_samples: bool = True, mis: MIS = MIS.Equal,
-                 name: str=""):
+                 hide_emitters: bool = False, hide_backfaces: bool = False, name: str=""):
         self.name = name
         self.max_depth = max_depth
         self.rr_depth = rr_depth
         self.emitter_samples = emitter_samples
         self.mis = mis
+        self.hide_emitters = hide_emitters
+        self.hide_backfaces = hide_backfaces
 
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         cursor.max_depth = self.max_depth
         cursor.rr_depth = self.rr_depth
         cursor.emitter_samples = self.emitter_samples
         cursor.mis = int(self.mis)
+        cursor.hide_emitters = self.hide_emitters
+        cursor.hide_backfaces = self.hide_backfaces
 
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
         pass
@@ -35,14 +39,18 @@ class Path(Integrator):
 
 class Ptracer(Integrator):
 
-    def __init__(self, max_depth: int = 0, rr_depth: int = 3, name: str=""):
+    def __init__(self, max_depth: int = 0, rr_depth: int = 3, hide_emitters: bool = False, hide_backfaces: bool = False, name: str=""):
         self.name = name
         self.max_depth = max_depth
         self.rr_depth = rr_depth
+        self.hide_emitters = hide_emitters
+        self.hide_backfaces = hide_backfaces
 
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         cursor.max_depth = self.max_depth
         cursor.rr_depth = self.rr_depth
+        cursor.hide_emitters = self.hide_emitters
+        cursor.hide_backfaces = self.hide_backfaces
 
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
         pass
