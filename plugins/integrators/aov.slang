@@ -23,7 +23,7 @@ namespace integrators {
             if (any(id >= camera.film().shape().xy)) return;
             var rs = camera.sample_ray(rng.next2(), Coord(id));
 
-            HitInfo hit = scene.intersect(rs.ray, RAY_FLAG_NONE, HitMask::all);
+            HitInfo hit = scene.intersect(rs.ray);
             if (hit.instance.is_none()) {
                 if (scene.environment_emitter) {
                     rs.weight = scene.environment_emitter.evaluate_hit(rs.ray, hit);

@@ -34,7 +34,7 @@ namespace integrators {
             uint32_t depth = 0;
             [MaxIters(10)]
             while (true) {
-                HitInfo hit = scene.intersect(rs.ray, RAY_FLAG_NONE, HitMask::all); depth++;
+                HitInfo hit = scene.intersect(rs.ray); depth++;
                 war::handle_intersection_discontinuity(scene, rs, rng, depth, prev_bsdf_delta); // Only AD
 
                 // Miss/Env Map

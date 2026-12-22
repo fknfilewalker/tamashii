@@ -125,8 +125,7 @@ namespace war {
                 auxDirection = detach(reflect(-auxDirection, baseDirection));
 
             Ray<float> auxRay = { origin, tmin, auxDirection, tmax };
-            HitInfo auxHit = scene.intersect(
-                auxRay, RAY_FLAG_NONE, HitMask::all);
+            HitInfo auxHit = scene.intersect(auxRay);
 
             SurfaceInteraction<float> auxSi = {{}};
             float3 attachedDirection = auxDirection;

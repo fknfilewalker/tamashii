@@ -10,15 +10,15 @@ struct PipelineScene<Real : atomicable_floating_point> : IScene<Real> {
     int shape_count;
     int emitter_count;
 
-    HitInfo intersect(Ray<Real> ray, uint32_t flags, uint32_t mask) {
+    HitInfo intersect(Ray<Real> ray, uint32_t flags = RAY_FLAG_NONE, uint32_t mask = HitMask::all) {
         HitInfo payload = { {}, InstanceIndex(InstanceIndex.miss), {}, {} };
         TraceRay(as, flags, mask, 0, 1, 0, ray.desc(), payload);
         return payload;
     }
 
-    bool unoccluded(Ray<Real> ray) {
+    bool unoccluded(Ray<Real> ray, uint32_t flags = RAY_FLAG_NONE, uint32_t mask = HitMask::all) {
         HitInfo payload = { {}, InstanceIndex(0), {}, {} };
-        TraceRay(as, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER, HitMask::all, 0, 1, 0, ray.desc(), payload);
+        TraceRay(as, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER | flags, mask, 0, 1, 0, ray.desc(), payload);
         return payload.instance.is_none();
     }
 };

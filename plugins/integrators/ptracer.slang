@@ -23,7 +23,7 @@ namespace integrators {
             uint32_t depth = 0;
             [MaxIters(10)]
             while (true) {
-                HitInfo hit = scene.intersect(rs.ray, RAY_FLAG_NONE, HitMask::all); depth++;
+                HitInfo hit = scene.intersect(rs.ray); depth++;
                 if (hit.instance.is_none()) break;
                 IShape<float> shape = scene.shapes[hit.instance.index()];
                 SurfaceInteraction<float> si = shape.surface_interaction(rs.ray, hit.primitive, hit.attribute);
@@ -103,7 +103,7 @@ namespace integrators {
                 let sensor = scene.sensors[i];
                 if (any(id >= sensor.film().shape().xy)) continue;
                 let cs = sensor.sample_ray(rng.next2(), Coord(id));
-                HitInfo hit = scene.intersect(cs.ray, RAY_FLAG_NONE, HitMask::all);
+                HitInfo hit = scene.intersect(cs.ray);
                 var radiance = Spectrum<float>(0);
                 if (hit.instance.is_none()) {
                     if (scene.environment_emitter) radiance = scene.environment_emitter.evaluate_hit(cs.ray, hit);

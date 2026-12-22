@@ -10,8 +10,8 @@ public interface IScene<Real : atomicable_floating_point> {
     public property int shape_count;
     public property int emitter_count;
 
-    [PreferCheckpoint] public HitInfo intersect(Ray<Real> ray, uint32_t flags, uint32_t mask);
-    [PreferCheckpoint] public bool unoccluded(Ray<Real> ray);
+    [PreferCheckpoint] public HitInfo intersect(Ray<Real> ray, uint32_t flags = RAY_FLAG_NONE, uint32_t mask = HitMask::all);
+    [PreferCheckpoint] public bool unoccluded(Ray<Real> ray, uint32_t flags = RAY_FLAG_NONE, uint32_t mask = HitMask::all);
 };
 
 public struct RayQueryScene<Real : atomicable_floating_point> : IScene<Real> {
@@ -25,7 +25,7 @@ public struct RayQueryScene<Real : atomicable_floating_point> : IScene<Real> {
     public int emitter_count;
 
     [require(glsl_hlsl_metal_spirv, rayquery)]
-    public HitInfo intersect(Ray<Real> ray, uint32_t flags, uint32_t mask) {
+    public HitInfo intersect(Ray<Real> ray, uint32_t flags = RAY_FLAG_NONE, uint32_t mask = HitMask::all) {
         HitInfo hit_info = { {}, InstanceIndex(InstanceIndex.miss), {}, {} };
         RayQuery<0> rayQuery;
         rayQuery.TraceRayInline(as, flags, mask, ray.desc());
@@ -45,9 +45,9 @@ public struct RayQueryScene<Real : atomicable_floating_point> : IScene<Real> {
     }
 
     [require(glsl_metal_spirv, rayquery)]
-    public bool unoccluded(Ray<Real> ray) {
+    public bool unoccluded(Ray<Real> ray, uint32_t flags = RAY_FLAG_NONE, uint32_t mask = HitMask::all) {
         RayQuery<0> rayQuery;
-        rayQuery.TraceRayInline(as, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER, HitMask::all, ray.desc());
+        rayQuery.TraceRayInline(as, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER | flags, mask, ray.desc());
         process_hit_candidates(rayQuery);
         return rayQuery.CommittedStatus() == COMMITTED_NOTHING;
     }
