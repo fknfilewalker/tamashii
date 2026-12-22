@@ -22,10 +22,10 @@ namespace media {
         [Differentiable]
         public MediumSample<Real> sample_distance(Ray<Real> ray, Real t_max, no_diff uint channel, no_diff Real u) {
             let sigma = detach(sigma_t[channel]);
+            let t = sigma > Real(0) ? -log(Real(1) - u) / sigma : t_max;
             MediumSample<Real> ms;
-            ms.t = sigma > Real(0) ? -log(Real(1) - u) / sigma : t_max;
-            ms.scattered = ms.t < t_max;
-            if (!ms.scattered) ms.t = t_max;
+            ms.t = min(t, t_max);
+            ms.scattered = t < t_max;
             let tr = transmittance(ray, ms.t);
             let f = ms.scattered ? sigma_t * tr : tr;
             ms.pdf = detach(f);

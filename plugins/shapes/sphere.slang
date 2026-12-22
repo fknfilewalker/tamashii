@@ -5,6 +5,8 @@ namespace shapes {
         public no_diff DiffTensor<m4x4<Real>, 1> to_world;
         public AABB<Real> aabb;
         public IBsdf<Real> *bsdf;
+        public IMedium<Real>* interior;
+        public IMedium<Real>* exterior;
         public IFilm<Real, 4>* film;
         public Texture<Spectrum<Real>> emission;
         public b32 two_sided;
@@ -13,6 +15,8 @@ namespace shapes {
             this.to_world = DiffTensor<m4x4<Real>, 1>();
             this.aabb = AABB<Real>(v3<Real>(Real(-0.5)), v3<Real>(Real(0.5)));
             this.bsdf = nullptr;
+            this.interior = nullptr;
+            this.exterior = nullptr;
             this.film = nullptr;
             this.emission = Texture<Spectrum<Real>>(Spectrum<Real>(Real(0)));
             this.two_sided = false;

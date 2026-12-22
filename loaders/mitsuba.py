@@ -9,6 +9,7 @@ import tamashii.bsdfs as bsdfs
 import tamashii.core as core
 import tamashii.emitters as emitters
 import tamashii.films as films
+import tamashii.media as media
 import tamashii.sensors as sensors
 import tamashii.shapes as shapes
 import tamashii.topology as topology
@@ -18,6 +19,24 @@ from tamashii.scene import Scene
 def radiance_to_color_intensity(radiance: spy.float3):
     intensity = np.max([radiance.x, radiance.y, radiance.z])
     return radiance / intensity, intensity
+
+
+def cube(flip: bool = False) -> dict:
+    """Mitsuba's cube: [-1, 1]^3, a flat quad per face, normals outward (inward when flipped)."""
+    vertices, normals, indices = [], [], []
+    for axis in range(3):
+        for sign in (-1.0, 1.0):
+            n = np.zeros(3); n[axis] = sign
+            u = np.zeros(3); u[(axis + 1) % 3] = 1.0
+            v = np.cross(n, u)  # u x v = n: counter-clockwise seen from outside
+            base = len(vertices)
+            for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                vertices.append(n + a * u + b * v)
+                normals.append(-n if flip else n)
+            quad = [base, base + 1, base + 2, base, base + 2, base + 3]
+            indices += quad[::-1] if flip else quad
+    return dict(vertices=np.array(vertices, np.float32).flatten(), normals=np.array(normals, np.float32).flatten(),
+                indices=np.array(indices, np.uint32))
 
 
 def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int = 0) -> Scene:
@@ -74,6 +93,20 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
         vals = [float(x) for x in resolve(value).replace(',', ' ').split()]
         return np.array(vals * 3 if len(vals) == 1 else vals, dtype=np.float32)
 
+    def scalar(element, name: str, default: float) -> float:
+        e = element.find(f"float[@name='{name}']")
+        return float(resolve(e.get('value'))) if e is not None else default
+
+    def rgb(element, name: str, default: float) -> np.ndarray:
+        e = element.find(f"*[@name='{name}']")
+        return vec3(e.get('value')) if e is not None and e.tag in ('rgb', 'float') else np.full(3, default, np.float32)
+
+    def xyz(element) -> np.ndarray:
+        """A <point> or <vector>: value="x, y, z", or x, y and z."""
+        if element.get('value') is not None:
+            return vec3(element.get('value'))
+        return np.array([float(resolve(element.get(a, '0'))) for a in 'xyz'], np.float32)
+
     images = {}  # shared between the bsdfs that use the same file
 
     def parse_texture(element, default=0.5):
@@ -123,13 +156,11 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
             value = resolve(e.get('value'))
             return bsdfs.Ior.get(value if e.tag == 'string' else float(value))
 
-        def color(key, default):
-            e = param(key)
-            return vec3(e.get('value')) if e is not None and e.tag in ('rgb', 'float') else np.full(3, default, np.float32)
-
         # Mitsuba's alpha is the GGX alpha, the renderer squares its roughness
         roughness = core.Texture(math.sqrt(number('alpha', 0.1))) if kind.startswith('rough') else core.Texture(0.0)
         match kind:
+            case 'null':  # an index-matched boundary of a medium
+                return bsdfs.Null(name=name)
             case 'diffuse':
                 return bsdfs.Diffuse(name=name, reflectance=parse_texture(param('reflectance')))
             case 'plastic' | 'roughplastic':
@@ -142,12 +173,12 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
                 # its reflectance at normal incidence, times specular_reflectance
                 material = param('material')
                 material = resolve(material.get('value')) if material is not None else ('none' if param('eta') is None else '')
-                specular = spy.float3(*color('specular_reflectance', 1.0))
+                specular = spy.float3(*rgb(element, 'specular_reflectance', 1.0))
                 if material == 'none':  # a perfect mirror
                     eta, k, f0 = spy.float3(1.0), spy.float3(0.0), spy.float3(1.0)
                 else:
                     if not material:
-                        eta, k = spy.float3(*color('eta', 0.0)), spy.float3(*color('k', 0.0))
+                        eta, k = spy.float3(*rgb(element, 'eta', 0.0)), spy.float3(*rgb(element, 'k', 0.0))
                     else:
                         try:
                             eta, k = bsdfs.ComplexIor.get(material)
@@ -160,7 +191,7 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
             case 'dielectric' | 'roughdielectric' | 'thindielectric':
                 eta_i = number('ext_ior', bsdfs.Ior.air)
                 eta_t = number('int_ior', bsdfs.Ior.bk7)
-                transmittance = color('specular_transmittance', 1.0)
+                transmittance = rgb(element, 'specular_transmittance', 1.0)
                 if not transmittance.any():
                     # no transmission: only the Fresnel reflection of the surface remains
                     f0 = bsdfs.Ior.f0(eta_i, eta_t)
@@ -182,6 +213,28 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
 
         return spy.float3(0.5)  
 
+    medium_list = []
+
+    def parse_medium(element) -> int | None:
+        """Index into medium_list of a <medium> or a <ref> to one; None without one or if it is unsupported."""
+        if element is None:
+            return None
+        name, kind = element.get('id', ''), element.get('type')
+        if element.tag == 'ref':
+            return next((i for i, m in enumerate(medium_list) if m.name == name), None)
+        if kind != 'homogeneous':
+            warnings.warn(f"{file.name}: medium '{name}': type '{kind}' unsupported, ignored", stacklevel=2)
+            return None
+        g = 0.0
+        if (phase := element.find('phase')) is not None:
+            if phase.get('type') == 'hg':
+                g = scalar(phase, 'g', 0.8)
+            elif phase.get('type') != 'isotropic':
+                warnings.warn(f"{file.name}: medium '{name}': phase '{phase.get('type')}' unsupported, isotropic", stacklevel=2)
+        medium_list.append(media.Homogeneous(name=name, sigma_t=spy.float3(*rgb(element, 'sigma_t', 1.0)),
+                                             albedo=spy.float3(*rgb(element, 'albedo', 0.75)), g=g, scale=scalar(element, 'scale', 1.0)))
+        return len(medium_list) - 1
+
     bsdf_list = []
     shape_list = []
     emitter_list = []
@@ -190,6 +243,9 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
     bsdf_maps: list[dict] = []  # by bsdf index
 
     for child in root:
+        if child.tag == 'medium':
+            parse_medium(child)
+
         if child.tag == 'bsdf':
             bsdf_maps.append({})
             bsdf = parse_bsdf(child, maps=bsdf_maps[-1])
@@ -199,7 +255,8 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
             stype = child.get('type')
             id = child.get('id', '')
             bsdf_idx = len(bsdf_list)
-            if (ref := child.find('ref')) is not None:
+            shape_count = len(shape_list)
+            if (ref := next((r for r in child.findall('ref') if r.get('name') not in ('interior', 'exterior')), None)) is not None:
                 bsdf_id = ref.get('id')
                 bsdf_idx = next((i for i, b in enumerate(bsdf_list) if b.name == bsdf_id), None)
             else:
@@ -238,6 +295,19 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
                 # Rotate 90° around X to convert XY→XZ (-90°: normal to -z), scale by 2 to match Mitsuba's [-1,1] range
                 angle = -90 if flip else 90
                 shape_list.append(shapes.Rectangle(name=id, emission=core.Texture(emission), two_sided=two_sided, scale=spy.float2(2), bsdf=bsdf_idx, to_world=core.Transform().multiply(parse_transform(child)).rotate(spy.math.quat_from_angle_axis(spy.math.radians(angle), spy.float3(1,0,0)))))
+            if stype == 'sphere':
+                center = child.find("point[@name='center']")
+                if flip:
+                    warnings.warn(f"{file.name}: sphere '{id}': flip_normals ignored", stacklevel=2)
+                shape_list.append(shapes.Sphere(name=id, bsdf=bsdf_idx, radius=scalar(child, 'radius', 1.0),
+                                                emission=core.Texture(emission), two_sided=two_sided,
+                                                to_world=parse_transform(child).translate(spy.float3(*(xyz(center) if center is not None else (0, 0, 0))))))
+            if stype == 'cube':
+                shape_list.append(shapes.Mesh(name=id, bsdf=bsdf_idx, **cube(flip), emission=core.Texture(emission),
+                                              two_sided=two_sided, to_world=parse_transform(child)))
+            if len(shape_list) > shape_count:
+                shape_list[-1].interior = parse_medium(child.find("*[@name='interior']"))
+                shape_list[-1].exterior = parse_medium(child.find("*[@name='exterior']"))
             if spy.math.any(spy.math.gt(emission, spy.float3(0))):
                 emitter_list.append(emitters.Area(name=id, shape=len(shape_list)-1))
 
@@ -247,11 +317,13 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
             if etype == 'point':
                 color, intensity = radiance_to_color_intensity(parse_color(child.find("*[@name='intensity']")))
                 emitter_list.append(emitters.Point(name=id, color=color, profile=core.Texture[float](intensity), to_world=parse_transform(child)))
+            if etype == 'constant':
+                radiance = child.find("*[@name='radiance']")
+                emitter_list.append(emitters.Constant(name=id, radiance=core.Texture(spy.float3(*vec3(radiance.get('value') if radiance is not None else '1')))))
             if etype == 'directional':  # delta light along `direction` or to_world's +z
                 irradiance = child.find("*[@name='irradiance']")
                 if (d := child.find("vector[@name='direction']")) is not None:
-                    direction = spy.float3(*vec3(d.get('value'))) if d.get('value') is not None \
-                        else spy.float3(*[float(resolve(d.get(a, '0'))) for a in 'xyz'])
+                    direction = spy.float3(*xyz(d))
                 else:
                     m = parse_transform(child)
                     direction = spy.float3(m[0][2], m[1][2], m[2][2])
@@ -294,5 +366,6 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
                         mitsuba_flip = spy.float4x4([-1,0,0,0,0,1,0,0,0,0,-1,0,0,0,0,1])
                         to_world = spy.math.mul(parse_transform(child), mitsuba_flip)
                         sensor_list.append(sensors.Perspective(name=id, to_sensor=spy.math.inverse(to_world), film=film, fov=fov, fov_axis=axis))
+                    sensor_list[-1].medium = next((i for e in child if e.tag in ('medium', 'ref') and (i := parse_medium(e)) is not None), None)
 
-    return Scene.assemble(program, bsdf_list, shape_list, emitter_list, sensor_list)
+    return Scene.assemble(program, bsdf_list, shape_list, emitter_list, sensor_list, medium_list)

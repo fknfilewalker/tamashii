@@ -12,6 +12,27 @@ public interface IScene<Real : atomicable_floating_point> {
 
     [PreferCheckpoint] public HitInfo intersect(Ray<Real> ray, uint32_t flags = RAY_FLAG_NONE, uint32_t mask = HitMask::all);
     [PreferCheckpoint] public bool unoccluded(Ray<Real> ray, uint32_t flags = RAY_FLAG_NONE, uint32_t mask = HitMask::all);
+
+    /* Transmittance along the ray, which starts in `medium`: passes Null boundaries, any other surface blocks it */
+    [Differentiable] public Spectrum<Real> transmittance(Ray<Real> ray, IMedium<Real>* medium) {
+        var tr = Spectrum<Real>(Real(1));
+        for (uint i = 0; i < 64; i++) {
+            if (!medium && unoccluded(ray)) return tr; // nothing in between
+            HitInfo hit = intersect(ray);
+            let t = hit.instance.is_none() ? ray.tmax : Real(hit.t);
+            if (medium) tr *= medium->transmittance(ray, t);
+            if (hit.instance.is_none()) return tr;
+            IShape<Real> shape = shapes[hit.instance.index()];
+            if (!bsdfs::is_null(shape.bsdf)) return Spectrum<Real>(Real(0));
+            let si = shape.surface_interaction(ray, hit.primitive, v2<Real>(hit.attribute));
+            medium = shape.next_medium(si, ray.direction, medium);
+            ray.origin = si.sp.position;
+            ray.tmax -= t;
+            ray.tmin = Real(0.001); // off the boundary, or it is hit again
+            if (ray.tmax <= ray.tmin) return tr;
+        }
+        return Spectrum<Real>(Real(0)); // too many boundaries: visibility unknown
+    }
 };
 
 public struct RayQueryScene<Real : atomicable_floating_point> : IScene<Real> {

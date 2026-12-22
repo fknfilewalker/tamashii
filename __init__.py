@@ -47,16 +47,18 @@ def _tensor_setitem(self: spy.Tensor, idx, value):
 
 spy.Tensor.__setitem__ = _tensor_setitem # type: ignore
 
-# b32 fields (types.slang) take Python bools: cursors write them as the struct {"value": flag}
-def _b32_setters(cls):
+# cursors take None for null pointers, and Python bools for b32 fields (types.slang), the struct {"value": flag}
+def _extend_setters(cls):
     setattr_, setitem = cls.__setattr__, cls.__setitem__
     def value(cursor, key, val):
+        if val is None:
+            return 0
         return {"value": val} if isinstance(val, (bool, _np.bool_)) and cursor[key].has_field("value") else val
     cls.__setattr__ = lambda self, name, val: setattr_(self, name, value(self, name, val))
     cls.__setitem__ = lambda self, key, val: setitem(self, key, value(self, key, val))
 
 for _cursor in (spy.BufferElementCursor, spy.ShaderCursor):
-    _b32_setters(_cursor)
+    _extend_setters(_cursor)
 
 def include_paths() -> list:
     # shader search paths of the installed package

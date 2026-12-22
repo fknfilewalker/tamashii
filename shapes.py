@@ -42,6 +42,9 @@ class Shape(core.Interface):
     bsdf: int
     emission: core.Texture[spy.float3]  # radiance
     two_sided: bool = False  # emits from both sides
+    interior: int | None = None  # medium against the normal: index into Scene.assemble's media, then its address
+    exterior: int | None = None  # medium along the normal, likewise
+    film: int | None = None  # address of a film on the surface
     to_world: 'spy.float4x4'
     to_world_tensor: spy.Tensor | None = None
 
@@ -69,17 +72,20 @@ class Rectangle(Shape):
                  two_sided: bool=False,
                  to_world: core.Transform=core.Transform(), 
                  mask: int | None=None,
+                 interior: int | None=None,
+                 exterior: int | None=None,
                  name: str=""):
         self.name = name
         self.mask = mask
         self.to_world = spy.math.transpose(to_world.scale(spy.float3(scale[0], 1.0, scale[1])))
         self.bsdf = bsdf
-        self.film = 0
+        self.interior, self.exterior = interior, exterior
         self.emission = emission
         self.two_sided = two_sided
 
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         cursor.bsdf = self.bsdf
+        cursor.interior, cursor.exterior = self.interior, self.exterior
         cursor.film = self.film
         self.emission.set(cursor.emission)
         cursor.two_sided = self.two_sided
@@ -102,17 +108,20 @@ class Sphere(Shape):
                  two_sided: bool=False,
                  to_world: core.Transform=core.Transform(), 
                  mask: int | None=None,
+                 interior: int | None=None,
+                 exterior: int | None=None,
                  name: str=""):
         self.name = name
         self.mask = mask
         self.to_world = spy.math.transpose(to_world.scale(spy.float3(2 * radius)))
         self.bsdf = bsdf
-        self.film = 0
+        self.interior, self.exterior = interior, exterior
         self.emission = emission
         self.two_sided = two_sided
 
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         cursor.bsdf = self.bsdf
+        cursor.interior, cursor.exterior = self.interior, self.exterior
         self.emission.set(cursor.emission)
         cursor.two_sided = self.two_sided
         cursor.film = self.film
@@ -141,6 +150,8 @@ class Mesh(Shape):
                  normal_map: core.Texture[spy.float3] | None=None,
                  to_world: core.Transform=core.Transform(), 
                  mask: int | None=None,
+                 interior: int | None=None,
+                 exterior: int | None=None,
                  name: str=""):
         """normal_map: tangent space, stored values with +y up, needs texcoords; its factor (s, s, 1)
         scales the slope."""
@@ -149,7 +160,7 @@ class Mesh(Shape):
         self.mask = mask
         self.to_world = spy.math.transpose(to_world)
         self.bsdf = bsdf
-        self.film = 0
+        self.interior, self.exterior = interior, exterior
         self.vertices = vertices
         self.indices = indices
         self.normals = normals
@@ -201,6 +212,8 @@ class Mesh(Shape):
                   file: str, *, 
                   to_world: 'spy.float4x4param'=spy.float4x4().identity(),
                   mask: int | None=None,
+                  interior: int | None=None,
+                  exterior: int | None=None,
                   flip_normals: bool=False,
                   name: str=""):
         import trimesh
@@ -219,10 +232,11 @@ class Mesh(Shape):
             colors = (mesh.visual.vertex_colors / 255.0).astype(np.float32).flatten()
         else:
             colors = np.ones(len(mesh.vertices) * 3, dtype=np.float32)
-        return Mesh(name=name, bsdf=bsdf, vertices=vertices, indices=indices, normals=normals, texcoords=texcoords, to_world=to_world, mask=mask)
+        return Mesh(name=name, bsdf=bsdf, vertices=vertices, indices=indices, normals=normals, texcoords=texcoords, to_world=to_world, mask=mask, interior=interior, exterior=exterior)
 
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         cursor.bsdf = self.bsdf
+        cursor.interior, cursor.exterior = self.interior, self.exterior
         cursor.film = self.film
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
         self.emission.set(cursor.emission)
@@ -266,6 +280,7 @@ class Instance(Shape):
                  name: str=""):
         self.shape = shape
         self.bsdf = shape.bsdf if bsdf is None else bsdf
+        self.interior, self.exterior = shape.interior, shape.exterior
         self.emission = shape.emission if emission is None else emission
         self.two_sided = shape.two_sided if two_sided is None else two_sided
         self.to_world = shape.to_world if to_world is None else spy.math.transpose(to_world)
@@ -278,6 +293,7 @@ class Instance(Shape):
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         self.shape.write(program, cursor)
         cursor.bsdf = self.bsdf
+        cursor.interior, cursor.exterior = self.interior, self.exterior
         self.emission.set(cursor.emission)
         cursor.two_sided = self.two_sided
         self.to_world_tensor = core.upload_transform(program, cursor, "to_world", self.to_world_tensor, self.to_world)
@@ -444,6 +460,8 @@ class AccelerationStructure:
             flags = spy.AccelerationStructureInstanceFlags.none
             if spy.math.determinant(shape.to_world) < 0:  # mirrored: front stays the side of the normal
                 flags |= spy.AccelerationStructureInstanceFlags.triangle_front_counter_clockwise
+            if shape.interior is not None or shape.exterior is not None:  # rays must not miss a medium's end
+                flags |= spy.AccelerationStructureInstanceFlags.triangle_facing_cull_disable
             instance_list.write(i, {
                 "transform": spy.float3x4(spy.math.transpose(shape.to_world)),
                 "instance_id": i,

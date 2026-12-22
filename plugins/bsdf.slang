@@ -25,10 +25,3 @@ public Real shading_normal_correction<Real : floating_point>(SurfaceInteraction<
     let ng = si.sp.geometric_normal;
     return safe_div(abs(si.wi.z) * abs(dot(wo, ng)), abs(dot(si.wi, ng)) * abs(wo.z));
 }
-
-// Shading normals put some directions on opposite sides of the shading and the geometric surface:
-// paths through them leak light through walls
-public bool sides_agree<Real : floating_point>(SurfaceInteraction<Real> si, vector<Real, 3> wo) {
-    let ng = si.sp.geometric_normal;
-    return dot(wo, ng) * ng.z * wo.z > Real(0); // ng.z < 0 when hit from the back
-}

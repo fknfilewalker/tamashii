@@ -6,11 +6,19 @@ public dyn interface IShape<Real : atomicable_floating_point> {
     public property DiffTensor<m4x4<Real>, 1> to_world;
     public property AABB<Real> aabb;
     public property IBsdf<Real>* bsdf;
+    public property IMedium<Real>* interior; // medium against the geometric normal, or null
+    public property IMedium<Real>* exterior; // medium along it, or null
     public property IFilm<Real, 4>* film; // optional
     public property Texture<Spectrum<Real>> emission; // radiance
     public property b32 two_sided; // emits from both sides
 
     public bool is_emitter() { return any(this.emission.factor > Spectrum<Real>(Real(0))); }
+    /* The medium a direction leaving the surface enters; a shape that bounds none keeps the current one */
+    public IMedium<Real>* next_medium(SurfaceInteraction<Real> si, v3<Real> direction, IMedium<Real>* current) {
+        if (!this.interior && !this.exterior) return current;
+        let ng = si.sp.frame.to_world(si.sp.geometric_normal);
+        return dot(direction, ng) < Real(0) ? this.interior : this.exterior;
+    }
 
     /* Number of primitives in this shape */
     public uint primitive_count();

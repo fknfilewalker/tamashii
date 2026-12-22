@@ -11,6 +11,7 @@ public struct LensSample<Real : floating_point> : IDifferentiable {
 
 [anyValueSize(settings::sensor_interface_size)]
 public interface ISensor<Real : atomicable_floating_point> {
+    public property IMedium<Real>* medium;
     [Differentiable] public v4<Real> splat(v4<Real> point);
     [Differentiable] public RaySample<Real> sample_ray(v2<Real> uv);
     [Differentiable] public RaySample<Real> sample_ray(v2<Real> uv, vector<int, 4> coords); // includes rfilter

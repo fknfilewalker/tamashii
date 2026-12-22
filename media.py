@@ -1,5 +1,3 @@
-"""Participating media: shapes bound them (interior, exterior), a sensor sits in one (medium).
-integrators.Path renders them; a bsdfs.Null boundary does not scatter."""
 from tamashii._spy import spy
 import tamashii.core as core
 

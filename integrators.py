@@ -37,6 +37,10 @@ class Path(Integrator):
         pass
 
 
+class VolPath(Path):
+    """Path with participating media."""
+
+
 class Ptracer(Integrator):
 
     def __init__(self, max_depth: int = 0, rr_depth: int = 3, hide_emitters: bool = False, hide_backfaces: bool = False, name: str=""):
@@ -79,5 +83,6 @@ class AOV(Integrator):
 
 
 core.register_plugin(Path, "integrators::Path")
+core.register_plugin(VolPath, "integrators::VolPath")
 core.register_plugin(Ptracer, "integrators::Ptracer")
 core.register_plugin(AOV, "integrators::AOV")

@@ -63,11 +63,12 @@ namespace emitters {
             return Frame<Real>(sun_direction).to_world(v3<Real>(sin_theta * cos(phi), sin_theta * sin(phi), cos_theta));
         }
 
-        /* Solid-angle density of the two lobes, for MIS. The hemisphere term is counted
-           for every direction so the density never hits zero, which would make an
-           integrator's MIS weight divide zero by zero. */
+        /* Solid-angle density of the two lobes, for MIS: zero below the surface, outside the sun's cone. */
         public Real pdf_of(SurfaceInteraction<Real> si, v3<Real> direction) {
-            var pdf = (Real(1) - sun_select_pdf) * warp::square_to_uniform_hemisphere_pdf<Real>();
+            var pdf = Real(0);
+            if (si.in_medium()) pdf = (Real(1) - sun_select_pdf) * warp::square_to_uniform_sphere_pdf<Real>();
+            else if (dot(direction, si.sp.frame.normal()) > Real(0))
+                pdf = (Real(1) - sun_select_pdf) * warp::square_to_uniform_hemisphere_pdf<Real>();
             if (dot(direction, sun_direction) >= sun_cos_radius)
                 pdf += sun_select_pdf / sun_solid_angle();
             return pdf;
@@ -79,6 +80,8 @@ namespace emitters {
             // uv.z picks the lobe, uv.xy warps within it
             if (uv.z < sun_select_pdf)
                 ds.direction = no_diff sample_sun_cone(uv.xy);
+            else if (si.in_medium()) // a scattering in a medium sees the whole sphere
+                ds.direction = warp::square_to_uniform_sphere<Real>(uv.xy);
             else
                 ds.direction = si.sp.frame.to_world(warp::square_to_uniform_hemisphere<Real>(uv.xy));
             ds.distance = Real(10000.0);

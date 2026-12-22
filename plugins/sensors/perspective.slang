@@ -4,6 +4,7 @@ namespace sensors {
     public struct Perspective<Real : atomicable_floating_point> : ICamera<Real> , IDifferentiable {
         public no_diff DiffTensor<m4x4<Real>, 1> to_sensor; // view matrix
         public no_diff DiffTensor<m4x4<Real>, 1> to_sample; // projection matrix
+        public IMedium<Real>* medium;
         public rfilters::Box<Real> rfilter;
         Real fov_y, near, far;
         public films::HDRTexture2D<Real, 4> sfilm;
@@ -18,6 +19,7 @@ namespace sensors {
                 fov = degrees(Real(2) * atan(tan(radians(fov) * Real(0.5)) * sfilm.inv_aspect()));
             }
             this.fov_y = fov; this.near = near; this.far = far;
+            this.medium = nullptr;
             update();
         }
 

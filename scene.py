@@ -8,6 +8,7 @@ import tamashii.core as core
 import tamashii.sensors as sensors
 import tamashii.films as films
 import tamashii.integrators as integrators
+import tamashii.media as media
 
 class Scene():
     def __init__(self, program: spy.ShaderProgram):
@@ -16,6 +17,7 @@ class Scene():
         self.bsdfs: core.ResourceBuffer[bsdfs.Bsdf]
         self.shapes: core.ResourceBuffer[shapes.Shape]
         self.emitters: core.ResourceBuffer[emitters.Emitter]
+        self.media: core.ResourceBuffer[media.Medium]
         self.acceleration_structure: shapes.AccelerationStructure
         self._bounding_sphere: spy.float4 | None = None  # center, radius; None until fitted to the shapes
 
@@ -74,12 +76,20 @@ class Scene():
 
     @staticmethod
     def assemble(program: spy.ShaderProgram, bsdf_list: list[bsdfs.Bsdf], shape_list: list[shapes.Shape],
-                 emitter_list: list[emitters.Emitter], sensor_list: list[sensors.Sensor]) -> "Scene":
-        """Uploads a loaded scene. Shapes name their bsdf, area emitters their shape, by list index."""
+                 emitter_list: list[emitters.Emitter], sensor_list: list[sensors.Sensor],
+                 medium_list: list[media.Medium] | None = None) -> "Scene":
+        """Uploads a loaded scene. Shapes name their bsdf, area emitters their shape, by list index;
+        shapes their interior and exterior, sensors their medium, by index into medium_list (or None)."""
+        _media = core.ResourceBuffer[media.Medium](program, medium_list or [])
+        _media.upload()
+        address = lambda index: None if index is None else _media.address_of(index)
         _bsdfs = core.ResourceBuffer[bsdfs.Bsdf](program, bsdf_list)
         _bsdfs.upload()
         for shape in shape_list:
             shape.bsdf = _bsdfs.address_of(shape.bsdf)
+            shape.interior, shape.exterior = address(shape.interior), address(shape.exterior)
+        for sensor in sensor_list:
+            sensor.medium = address(sensor.medium)
         _shapes = core.ResourceBuffer[shapes.Shape](program, shape_list)
         _shapes.upload()
         for emitter in emitter_list:
@@ -98,6 +108,7 @@ class Scene():
         _scene.bsdfs = _bsdfs
         _scene.shapes = _shapes
         _scene.emitters = _emitters
+        _scene.media = _media
         _scene.acceleration_structure = _acceleration_structure
         return _scene
 

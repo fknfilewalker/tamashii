@@ -7,6 +7,7 @@ from enum import Enum
 
 class Sensor(core.Interface):
     INTERFACE = "ISensor<float>"
+    medium: int | None = None
 
 class FovAxis(Enum):
     X = 1
@@ -55,8 +56,10 @@ class Perspective(Camera):
                  near: float=0.01, 
                  far: float=10000,
                  name: str="",
-                 distance: float=1.0):
+                 distance: float=1.0,
+                 medium: int | None=None):
         super().__init__(name, to_sensor, distance, film)
+        self.medium = medium
         self.near, self.far, self.fov_y = near, far, fov
         if fov_axis == FovAxis.X:
             self.fov_y = spy.math.degrees(2.0 * spy.math.atan(spy.math.tan(spy.math.radians(fov) * 0.5) / self.film.aspect()))
@@ -71,8 +74,9 @@ class Perspective(Camera):
                  fov_axis: FovAxis=FovAxis.Y, 
                  near: float=0.01, 
                  far: float=10000,
-                 name: str = ""):
-        return Perspective(spy.math.matrix_from_look_at(spy.float3(*eye), spy.float3(*target), spy.float3(*up), spy.math.Handedness.right_handed), film, fov, fov_axis, near, far, name, spy.math.length(spy.float3(*eye) - spy.float3(*target)))
+                 name: str = "",
+                 medium: int | None=None):
+        return Perspective(spy.math.matrix_from_look_at(spy.float3(*eye), spy.float3(*target), spy.float3(*up), spy.math.Handedness.right_handed), film, fov, fov_axis, near, far, name, spy.math.length(spy.float3(*eye) - spy.float3(*target)), medium)
 
     def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
         # cursor.film.samples = 0
@@ -82,6 +86,7 @@ class Perspective(Camera):
         cursor.near = self.near
         cursor.far = self.far
         cursor.rfilter.radius = self.rfilter.radius
+        cursor.medium = self.medium
 
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
         pass

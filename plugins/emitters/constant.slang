@@ -22,12 +22,14 @@ namespace emitters {
         [Differentiable] public DirectionSample<Real> sample_direction(SurfaceInteraction<Real> si, v3<Real> uv) {
             DirectionSample<Real> ds;
             ds.sp.position = v3<Real>(0);
-            ds.direction = si.sp.frame.to_world(warp::square_to_uniform_hemisphere<Real>(uv.xy));
+            // a scattering in a medium sees the whole sphere
+            let sphere = si.in_medium();
+            ds.direction = sphere ? warp::square_to_uniform_sphere<Real>(uv.xy) : si.sp.frame.to_world(warp::square_to_uniform_hemisphere<Real>(uv.xy));
             ds.distance = Real(10000.0);
             ds.sp.frame = Frame<Real>(-ds.direction);
             ds.sp.geometric_normal = v3<Real>(Real(0.0), Real(0.0), Real(1.0));
             ds.sp.area = Real(0);
-            ds.pdf = warp::square_to_uniform_hemisphere_pdf<Real>();
+            ds.pdf = sphere ? warp::square_to_uniform_sphere_pdf<Real>() : warp::square_to_uniform_hemisphere_pdf<Real>();
             ds.delta = false;
             ds.sp.emission = radiance.sample(uv_from_direction(ds.direction));
             return ds;
@@ -41,7 +43,9 @@ namespace emitters {
         }
 
         [Differentiable] public Real pdf_direction(SurfaceInteraction<Real> si, DirectionSample<Real> ds) {
-            return warp::square_to_uniform_hemisphere_pdf<Real>();
+            if (si.in_medium()) return warp::square_to_uniform_sphere_pdf<Real>();
+            // only the hemisphere around the normal is sampled: directions below go to the bsdf alone
+            return dot(ds.direction, si.sp.frame.normal()) > Real(0) ? warp::square_to_uniform_hemisphere_pdf<Real>() : Real(0);
         }
 
         [Differentiable] public Spectrum<Real> evaluate_direction(SurfaceInteraction<Real> si, v3<Real> uv) {

@@ -3,6 +3,7 @@ implementing tamashii;
 namespace sensors {
     public struct Area<Real : atomicable_floating_point> : ISensor<Real> , IDifferentiable {
         public IShape<Real>* shape; // must have film
+        public IMedium<Real>* medium;
 
         typealias Real2 = vector<Real, 2>;
         typealias Real3 = vector<Real, 3>;
@@ -10,6 +11,7 @@ namespace sensors {
 
         public __init() {
             shape = nullptr;
+            medium = nullptr;
         }
 
         [Differentiable]

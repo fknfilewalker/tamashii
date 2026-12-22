@@ -687,20 +687,18 @@ public struct SurfaceInteraction<Real : floating_point> : IDifferentiable {
     // A scattering in a medium: no surface, marked by a zero geometric normal
     [Differentiable]
     public static SurfaceInteraction<Real> medium(v3<Real> position) {
-        SurfaceInteraction<Real> si;
+        SurfaceInteraction<Real> si = {{}};
         si.sp.position = position;
-        si.sp.area = Real(0);
-        si.sp.frame = Frame<Real>(v3<Real>(Real(0), Real(0), Real(1)));
-        si.sp.geometric_normal = v3<Real>(Real(0));
-        si.sp.emission = Spectrum<Real>(Real(0));
-        si.sp.primitive = 0;
-        si.sp.uv = v2<Real>(Real(0));
-        si.sp.attribute = v2<Real>(Real(0));
-        si.wi = v3<Real>(Real(0), Real(0), Real(1));
         return si;
     }
 
     public bool in_medium() { return all(sp.geometric_normal == v3<Real>(Real(0))); }
+
+    // Same side of the shading and the geometric surface? Otherwise light leaks through walls
+    public bool sides_agree(v3<Real> wo) {
+        let ng = sp.geometric_normal;
+        return dot(wo, ng) * ng.z * wo.z > Real(0); // ng.z < 0 when hit from the back
+    }
 };
 
 public struct EdgeSamplePixel<Real : floating_point> : IDifferentiable {
