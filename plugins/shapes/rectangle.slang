@@ -43,7 +43,7 @@ namespace shapes {
             sp.uv = offset + Real(0.5);  // from the position: primitive 1 mirrors its attribute
             sp.attribute = attribute;
             sp.emission = emission.sample(sp.uv);
-            sp.primitive = 0;
+            sp.primitive = primitive;
             return sp;
         }
 

@@ -50,40 +50,55 @@ public struct Texture<T : IArithmetic> {
         if (!has_texture()) return T(0);
         return texture[{int(y % height), int(x % width)}];
     }
+
+    // The four texels around a point, and where it is between them
+    public vector<U, 2> texels<U : floating_point>(vector<U, 2> uv, out T values[4]) {
+        let xy = wrap(uv) * vector<U, 2>(U(width), U(height)) - vector<U, 2>(U(0.5));
+        let corner = floor(xy);
+        let p = uint2(int2(corner) + int2(width, height)); // before the first texel is the last one, `fetch` wraps
+        values = { fetch(p.x, p.y), fetch(p.x + 1, p.y), fetch(p.x, p.y + 1), fetch(p.x + 1, p.y + 1) };
+        return xy - corner;
+    }
 };
 
+// Value of a texture at a point, and its slopes there
+public struct TextureLookup<T> { public T value, du, dv; }
+
+// Bilinear. Differentiable with respect to `uv` only: with the slopes at hand, which compiles much faster
 public extension<T : __BuiltinFloatingPointType> Texture<T>
 {
-    [TreatAsDifferentiable]
+    [Differentiable, NoDiffThis]
     public T sample(vector<T, 2> uv) {
         if (!has_texture()) return factor;
-        uv = wrap(uv);
-        let fxy = uv * vector<T, 2>(T(width), T(height)) - vector<T, 2>(T(0.5));
-        let flxy = floor(fxy);
-        uint2 xy0 = uint2(max(flxy, T(0.0f)));
-        uint2 xy1 = xy0 + 1;
-        let sxy = fxy - flxy;
-        let v01 = lerp(fetch(xy0.x, xy0.y), fetch(xy1.x, xy0.y), T(sxy.x));
-        let v23 = lerp(fetch(xy0.x, xy1.y), fetch(xy1.x, xy1.y), T(sxy.x));
-        return factor * lerp(v01, v23, T(sxy.y));
+        let at = no_diff lookup(uv);
+        return at.value + at.du * (uv.x - detach(uv.x)) + at.dv * (uv.y - detach(uv.y));
+    }
+
+    TextureLookup<T> lookup(vector<T, 2> uv) {
+        T v[4];
+        let t = texels(uv, v);
+        let v01 = lerp(v[0], v[1], T(t.x));
+        let v23 = lerp(v[2], v[3], T(t.x));
+        return { factor * lerp(v01, v23, T(t.y)), factor * lerp(v[1] - v[0], v[3] - v[2], T(t.y)) * T(width), factor * (v23 - v01) * T(height) };
     }
 };
 
 __generic<T : __BuiltinFloatingPointType, let N : int>
 public extension Texture<vector<T, N>>
 {
-    [TreatAsDifferentiable]
+    [Differentiable, NoDiffThis]
     public vector<T, N> sample(vector<T, 2> uv) {
         if (!has_texture()) return factor;
-        uv = wrap(uv);
-        let fxy = uv * vector<T, 2>(T(width), T(height)) - vector<T, 2>(T(0.5));
-        let flxy = floor(fxy);
-        uint2 xy0 = uint2(max(flxy, T(0.0f)));
-        uint2 xy1 = xy0 + 1;
-        let sxy = fxy - flxy;
-        let v01 = lerp(fetch(xy0.x, xy0.y), fetch(xy1.x, xy0.y), T(sxy.x));
-        let v23 = lerp(fetch(xy0.x, xy1.y), fetch(xy1.x, xy1.y), T(sxy.x));
-        return factor * lerp(v01, v23, T(sxy.y));
+        let at = no_diff lookup(uv);
+        return at.value + at.du * (uv.x - detach(uv.x)) + at.dv * (uv.y - detach(uv.y));
+    }
+
+    TextureLookup<vector<T, N>> lookup(vector<T, 2> uv) {
+        vector<T, N> v[4];
+        let t = texels(uv, v);
+        let v01 = lerp(v[0], v[1], vector<T, N>(t.x));
+        let v23 = lerp(v[2], v[3], vector<T, N>(t.x));
+        return { factor * lerp(v01, v23, vector<T, N>(t.y)), factor * lerp(v[1] - v[0], v[3] - v[2], vector<T, N>(t.y)) * T(width), factor * (v23 - v01) * T(height) };
     }
 };
 
@@ -988,7 +1003,7 @@ namespace fresnel {
      *   return: reflection amount
      */
     [Differentiable]
-    Real dielectric<Real : floating_point>(inout Real eta_i, inout Real eta_t, Real cosThetaI, inout Real cosThetaT) {
+    public Real dielectric<Real : floating_point>(inout Real eta_i, inout Real eta_t, Real cosThetaI, inout Real cosThetaT) {
         // swap etas when inside of object -> IncomingDotN < 0
         // since we handle eta outside -> not used
         if (cosThetaI <= Real(0)) {
@@ -1276,6 +1291,7 @@ namespace warp {
 
     [Differentiable]
     public v2<Real> uniform_sphere_to_square<Real : floating_point>(v3<Real> p) {
+        if (p.x == Real(0) && p.y == Real(0)) return { Real(0), Real(0.5) * (Real(1) - p.z) }; // atan2 has no derivative there
         const Real phi = atan2(p.y, p.x) * constants<Real>::inv_two_pi;
         return { select(phi < Real(0), phi + Real(1), phi), Real(0.5) * (Real(1) - p.z) };
     }
@@ -1325,17 +1341,22 @@ namespace warp {
 
     [Differentiable]
     public v3<Real> square_to_uniform_cone<Real : floating_point>(v2<Real> uv, Real const_theta_max) {
+        return square_to_uniform_cone_of_height(uv, Real(1) - const_theta_max);
+    }
+
+    // height: 1 - cos(theta_max), which keeps its digits for narrow cones
+    [Differentiable]
+    public v3<Real> square_to_uniform_cone_of_height<Real : floating_point>(v2<Real> uv, Real height) {
         if (false) { // warping method based on standard disk mapping
             const Real phi = constants<Real>::two_pi * uv.x;
-            const Real cos_theta = uv.y * (Real(1) - const_theta_max) + const_theta_max;
+            const Real cos_theta = Real(1) - (Real(1) - uv.y) * height;
             const Real sin_theta = safe_sqrt(Real(1) - cos_theta * cos_theta);
             return { sin_theta * cos(phi), sin_theta * sin(phi), cos_theta };
         } else { // low-distortion warping technique based on concentric disk mapping
-            Real one_minus_const_theta_max = Real(1) - const_theta_max;
             v2<Real> p = square_to_uniform_disk_concentric(uv);
             Real pn = dot(p, p);
-            Real z = const_theta_max + one_minus_const_theta_max * (Real(1) - pn);
-            p *= safe_sqrt(one_minus_const_theta_max * (Real(2) - one_minus_const_theta_max * pn));
+            Real z = Real(1) - height * pn;
+            p *= safe_sqrt(height * (Real(2) - height * pn));
             return { p.x, p.y, z };
         }
     }
@@ -1661,9 +1682,11 @@ public v3<Real> compute_barycentrics<Real : floating_point>(const v3<Real> v[3],
     let edgep1 = v[1] - p;
     let edgep2 = v[2] - p;
 
-    let area0 = length(cross(edgep1, edgep2));
-    let area1 = length(cross(edgep2, edgep0));
-    let area2 = length(cross(edgep0, edgep1));
+    // along the normal instead of length(), whose derivative Slang fades out below 3e-4
+    let normal = cross(v[1] - v[0], v[2] - v[0]);
+    let area0 = dot(normal, cross(edgep1, edgep2));
+    let area1 = dot(normal, cross(edgep2, edgep0));
+    let area2 = dot(normal, cross(edgep0, edgep1));
     let area = area0 + area1 + area2;
 
     let bx = area0 / area;
