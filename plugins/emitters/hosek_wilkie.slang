@@ -84,7 +84,7 @@ namespace emitters {
                 ds.direction = warp::square_to_uniform_sphere<Real>(uv.xy);
             else
                 ds.direction = si.sp.frame.to_world(warp::square_to_uniform_hemisphere<Real>(uv.xy));
-            ds.distance = Real(10000.0);
+            ds.distance = Real(1e10);
             ds.sp.frame = Frame<Real>(-ds.direction);
             ds.sp.geometric_normal = v3<Real>(Real(0.0), Real(0.0), Real(1.0));
             ds.sp.area = Real(0);

@@ -71,6 +71,9 @@ namespace integrators {
                     break;
                 }
 
+                // Before the light samples
+                if (max_depth > 0 && depth >= max_depth) break;
+
                 // Russian Roulette Path Termination
                 if (rr_depth > 0 && depth > rr_depth) {
                     const float p = min(max(rs.weight), 0.95f);
@@ -96,16 +99,14 @@ namespace integrators {
 
                 // Next
                 let sample = shape.bsdf->sample(si, rng.next3());
-                if (sample.pdf <= 0.0f || !si.sides_agree(sample.wo)) break; // no valid direction
+                if (!(sample.pdf > 0.0f) || !si.sides_agree(sample.wo)) break; // no valid direction
                 rs.weight *= sample.weight;
 
                 prev_bsdf_pdf = sample.pdf;
                 prev_bsdf_delta = sample.delta;
                 prev_si = si;
 
-                rs.ray = Ray<float>(si.sp.position, 0.001f, si.sp.frame.to_world(sample.wo), rs.ray.tmax); // tmin: not the near plane
-
-                if (max_depth > 0 && depth >= max_depth) break;
+                rs.ray = Ray<float>(si.sp.position, 0.001f, si.sp.frame.to_world(sample.wo), 1e10f); // not between the near and far plane of the camera
             }
             sensor.film().add(float4(spectrum, 1), int4(id, 0, 0));
         }

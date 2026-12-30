@@ -1080,19 +1080,6 @@ namespace microfacet {
         return safe_div(eta_o * eta_o * abs(woDotM), a * a);
     }
 
-    // Torrance–Sparrow BSDF (BRDF + BTDF)
-    [Differentiable]
-    Real torrance_sparrow<Real : floating_point>(const Real wiDotN, const Real woDotN) {
-        return safe_div(Real(1), Real(4) * abs(wiDotN) * abs(woDotN));
-    }
-
-    [Differentiable]
-    Real torrance_sparrow<Real : floating_point>(const Real wiDotHt, const Real woDotHt, const Real wiDotN, const Real woDotN, const Real eta_i, const Real eta_t) {
-        const Real a = safe_div(abs(wiDotHt) * abs(woDotHt), abs(wiDotN) * abs(woDotN));
-        const Real b = (eta_i * wiDotHt + eta_t * woDotHt);
-        return a * safe_div(eta_t * eta_t, b * b);
-    }
-
     public struct GGX<Real : floating_point> : IDifferentiable {
         public Real roughness, alpha, alpha2;
 
@@ -1103,9 +1090,10 @@ namespace microfacet {
             this.alpha2 = this.alpha * this.alpha;
         }
 
+        // of the half vector, not of its cosine: that has too few digits if the surface is almost smooth
         [Differentiable]
-        public Real d(Real ndoth) {
-            Real d = ((ndoth * alpha2 - ndoth) * ndoth + Real(1));
+        public Real d(v3<Real> h) {
+            Real d = dot(h.xy, h.xy) + h.z * h.z * alpha2;
             return alpha2 / (d * d * constants<Real>::pi);
         }
 
@@ -1141,13 +1129,32 @@ namespace microfacet {
         }
 
         [Differentiable]
-        public Real pdf(Real ndoth) {
-            return d(ndoth) * ndoth;
+        public Real pdf(v3<Real> h) {
+            return d(h) * h.z;
         }
 
+        // sqrt(ndot^2 + alpha^2 (1 - ndot^2))
         [Differentiable]
-        public Real pdf_vndf(Real ndotv, Real mdotv, Real ndoth) {
-            return g1(ndotv) * abs(mdotv) * d(ndoth) / ndotv;
+        Real widened(Real ndot) { return sqrt(alpha2 + (Real(1) - alpha2) * ndot * ndot); }
+
+        // g1(ndotv) * abs(mdotv) * d(h) / ndotv, 0 from below. The cosine cancels: it may be almost 0
+        [Differentiable]
+        public Real pdf_vndf(Real ndotv, Real mdotv, v3<Real> h) {
+            if (ndotv <= Real(0)) return Real(0);
+            return Real(2) * abs(mdotv) * d(h) / (ndotv + widened(ndotv));
+        }
+
+        // Torrance–Sparrow BRDF without the Fresnel factor: d(h) * g(ndotv, ndotl) / (4 abs(ndotv) abs(ndotl)), as above
+        [Differentiable]
+        public Real brdf(Real ndotv, Real ndotl, v3<Real> h) {
+            return Real(0.5) * d(h) / (abs(ndotl) * widened(ndotv) + abs(ndotv) * widened(ndotl));
+        }
+
+        // Its BTDF: d(h) * g(ndotv, ndotl) * abs(mdotv) abs(mdotl) * eta_t^2 / (abs(ndotv) abs(ndotl) * (eta_i * mdotv + eta_t * mdotl)^2)
+        [Differentiable]
+        public Real btdf(Real ndotv, Real ndotl, Real mdotv, Real mdotl, v3<Real> h, Real eta_i, Real eta_t) {
+            const Real b = eta_i * mdotv + eta_t * mdotl;
+            return Real(4) * brdf(ndotv, ndotl, h) * abs(mdotv) * abs(mdotl) * safe_div(eta_t * eta_t, b * b);
         }
 
         [Differentiable]
@@ -1367,7 +1374,7 @@ namespace mis {
 
     [Differentiable]
     public Real equal<Real : floating_point>(Real pdf_a, Real pdf_b) {
-        return Real(0.5);
+        return pdf_b > Real(0) ? Real(0.5) : Real(1); // all of it if the other one cannot find it
     }
 }
 

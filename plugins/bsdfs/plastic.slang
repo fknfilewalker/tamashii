@@ -47,9 +47,8 @@ namespace bsdfs {
 
             Real _eta_i = eta_i.sample(si.sp.uv);
             Real _eta_t = eta_t.sample(si.sp.uv);
-            v3<Real> m = rough ? mf.sample_vndf(si.wi, uvw.xy) : si.sp.geometric_normal;
-            // make sure m points in same hemisphere direction
-            m *= Real(sign(dot(m, si.sp.geometric_normal)));
+            if (si.wi.z <= Real(0)) return {}; // from below the shading normal
+            v3<Real> m = rough ? mf.sample_vndf(si.wi, uvw.xy) : v3<Real>(Real(0), Real(0), Real(1));
 
             Real cosThetaT;
             const Real fi = fresnel::dielectric(_eta_i, _eta_t, abs(Frame<Real>::cos_theta(si.wi)), cosThetaT);
@@ -60,29 +59,14 @@ namespace bsdfs {
             else sample.wo = warp::square_to_cosine_hemisphere(uvw.xy);
             if (sample.wo.z * si.wi.z <= Real(0)) return {};
 
-            Real widotm = dot(si.wi, m);
-            Real wodotm = dot(sample.wo, m);
-            Real mdotn = Frame<Real>::cos_theta(m);
-            Real widotn = Frame<Real>::cos_theta(si.wi);
-            Real wodotn = Frame<Real>::cos_theta(sample.wo);
-
-            // weight
-            sample.pdf = Real(1);
-            sample.weight = reflection ? Spectrum<Real>(Real(1)) : substrate(si, wodotn);
-            if (reflection) /* specular */ {
-                if (rough) {
-                    sample.weight *= safe_div(Real(1) + mf.g1(widotn), Real(1) + mf.g1(widotn) * mf.g1(wodotn));
-                    sample.wo_pdf = max(mf.pdf_vndf(widotn, widotm, mdotn), Real(0)) * microfacet::d_pdf_h_to_wo(wodotm);
-                    sample.pdf = fi * sample.wo_pdf;
-                }
-                sample.delta = !rough;
+            sample.delta = reflection && !rough;
+            if (sample.delta) {
+                sample.pdf = sample.wo_pdf = Real(1);
+                sample.weight = Spectrum<Real>(Real(1));
+            } else { // of both lobes, as either may have picked this direction
+                sample.pdf = sample.wo_pdf = pdf(si, sample.wo);
+                sample.weight = safe_div(eval(si, sample.wo), sample.pdf);
             }
-            else {
-                sample.wo_pdf = warp::square_to_cosine_hemisphere_pdf(sample.wo);
-                sample.pdf = (Real(1) - fi) * sample.wo_pdf;
-                sample.delta = false;
-            }
-            
             return sample;
         }
 
@@ -100,16 +84,14 @@ namespace bsdfs {
             v3<Real> m;
             if (reflection) m = halfvector(si.wi, wo);
             else m = halfvector(si.wi, wo, _eta_i, _eta_t);
-            m *= Real(sign(dot(m, si.sp.geometric_normal)));
 
             Real cosThetaT;
             const Real fi = fresnel::dielectric(_eta_i, _eta_t, abs(Frame<Real>::cos_theta(si.wi)), cosThetaT);
-            Real ggx = mf.d(Frame<Real>::cos_theta(m)) * mf.g(widotn, wodotn);
 
             Real widotm = dot(si.wi, m);
             Real wodotm = dot(wo, m);
             Spectrum<Real> diffuse = substrate(si, wodotn) * constants<Real>::inv_pi;
-            Real specular = rough ? ggx * microfacet::torrance_sparrow(widotn, wodotn) : Real(0);
+            Real specular = rough ? mf.brdf(widotn, wodotn, m) : Real(0);
             return lerp(diffuse, Spectrum<Real>(specular), fi) * max(wodotn, Real(0));
         }
 
@@ -127,7 +109,6 @@ namespace bsdfs {
             v3<Real> m;
             if (reflection) m = halfvector(si.wi, wo);
             else m = halfvector(si.wi, wo, _eta_i, _eta_t);
-            m *= Real(sign(dot(m, si.sp.geometric_normal)));
 
             Real cosThetaT;
             const Real fi = fresnel::dielectric(_eta_i, _eta_t, abs(Frame<Real>::cos_theta(si.wi)), cosThetaT);
@@ -136,7 +117,7 @@ namespace bsdfs {
             Real wodotm = dot(wo, m);
             // never negative: wo or wi below the shading normal would push MIS weights above 1
             Real diffuse = max(warp::square_to_cosine_hemisphere_pdf(wo), Real(0));
-            Real specular = rough ? max(mf.pdf_vndf(widotn, widotm, Frame<Real>::cos_theta(m)), Real(0)) * microfacet::d_pdf_h_to_wo(wodotm) : Real(0);
+            Real specular = rough ? max(mf.pdf_vndf(widotn, widotm, m), Real(0)) * microfacet::d_pdf_h_to_wo(wodotm) : Real(0);
             return lerp(diffuse, specular, fi);
         }
     };

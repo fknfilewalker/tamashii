@@ -94,7 +94,7 @@ namespace integrators {
                 }
 
                 let sample = shape.bsdf->sample(si, rng.next3());
-                if (sample.pdf <= 0.0f || !si.sides_agree(sample.wo)) break; // no valid direction
+                if (!(sample.pdf > 0.0f) || !si.sides_agree(sample.wo)) break; // no valid direction
                 rs.weight *= sample.weight * shading_normal_correction(si, sample.wo);
 
                 rs.ray = Ray<float>(si.sp.position, 0.001f, si.sp.frame.to_world(sample.wo), rs.ray.tmax); // tmin: not the emitter ray's
