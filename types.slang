@@ -1595,21 +1595,22 @@ public struct SphericalHarmonicsArray<Real : atomicable_floating_point, int Orde
         return evaluate(index, theta_phi.x, theta_phi.y, cweights);
     }
 
+    // To several entries, with weights
     [Differentiable]
-    public void project(int index, Real theta, Real phi, vector<Real, Channels> value, no_diff Real smoothing = Real(0.3)) {
+    public void project<let M : int>(int index[M], v3<Real> dir, vector<Real, Channels> value, Array<vector<Real, Channels>, M> weights, no_diff Real smoothing = Real(0.3)) {
+        let theta_phi = spherical_harmonics::spherical_coords<Real, HSH>(dir);
         [ForceUnroll]
         for (int i = 0; i < basis_count; i++) {
             let l = spherical_harmonics::basis_band(i);
-            let _smoothing = no_diff spherical_harmonics::band_smoothing(l, smoothing);
-            let yml = _smoothing * spherical_harmonics::basis<Real, HSH, true>(l, i - l * (l + 1), theta, phi);
-            coefficients.atomic_add(coef_index(index, i), value * yml);
+            let yml = no_diff spherical_harmonics::band_smoothing(l, smoothing) * spherical_harmonics::basis<Real, HSH, true>(l, i - l * (l + 1), theta_phi.x, theta_phi.y);
+            [ForceUnroll]
+            for (int j = 0; j < M; j++) coefficients.atomic_add(coef_index(index[j], i), value * weights[j] * yml);
         }
     }
 
     [Differentiable]
     public void project(int index, v3<Real> dir, vector<Real, Channels> value, no_diff Real smoothing = Real(0.3)) {
-        let theta_phi = spherical_harmonics::spherical_coords<Real, HSH>(dir);
-        project(index, theta_phi.x, theta_phi.y, value, smoothing);
+        project<1>({ index }, dir, value, { vector<Real, Channels>(1) }, smoothing);
     }
 
 };

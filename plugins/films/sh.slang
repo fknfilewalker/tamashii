@@ -40,10 +40,9 @@ namespace films {
 
         [Differentiable, mutating]
         public void interpolate_add<let M : int>(vector<Real, N> value, Array<vector<int, 4>, M> coords, Array<vector<Real, N>, M> weights, Optional<SurfaceInteraction<Real>> si = {}) {
-            [ForceUnroll]
-            for (int i = 0; i < M; i++) {
-                add(value * weights[i], coords[i], si);
-            }
+            int index[M];
+            [ForceUnroll] for (int i = 0; i < M; i++) index[i] = coords[i].x;
+            sh.project<M>(index, sh_direction(si), value, weights);
         }
 
         [Differentiable]
