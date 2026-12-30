@@ -32,6 +32,12 @@ namespace emitters {
             return constants<Real>::two_pi * (Real(1) - sun_cos_radius);
         }
 
+        /* By the distance: cosines of such small angles have too few digits. */
+        public bool in_sun(v3<Real> direction) {
+            let away = direction - sun_direction;
+            return dot(away, away) <= Real(2) * (Real(1) - sun_cos_radius);
+        }
+
         /* World direction into the sky's frame, still Y-up. */
         public v3<Real> to_local_direction(v3<Real> direction) {
             return normalize(mul(v4<Real>(direction, Real(0.0)), to_world.to_transform().inverse).xyz);
@@ -48,7 +54,7 @@ namespace emitters {
         [Differentiable]
         public Spectrum<Real> radiance(no_diff v3<Real> direction) {
             var result = sky(direction);
-            if (sun_scale > Real(0) && dot(direction, sun_direction) >= sun_cos_radius) {
+            if (sun_scale > Real(0) && in_sun(direction)) {
                 let model = no_diff v3<float>(hosek_wilkie::to_model<Real>(no_diff to_local_direction(direction)));
                 result += scale * sun_scale * Spectrum<Real>(no_diff hosek_wilkie::sun_radiance(dataset, model));
             }
@@ -57,19 +63,21 @@ namespace emitters {
 
         /* Uniform direction in the cone around the sun. */
         public v3<Real> sample_sun_cone(v2<Real> uv) {
-            let cos_theta = Real(1) - uv.y * (Real(1) - sun_cos_radius);
-            let sin_theta = safe_sqrt(Real(1) - cos_theta * cos_theta);
+            let height = uv.y * (Real(1) - sun_cos_radius); // 1 - cos_theta, which keeps its digits
+            let cos_theta = Real(1) - height;
+            let sin_theta = safe_sqrt(height * (Real(2) - height));
             let phi = constants<Real>::two_pi * uv.x;
             return Frame<Real>(sun_direction).to_world(v3<Real>(sin_theta * cos(phi), sin_theta * sin(phi), cos_theta));
         }
 
-        /* Solid-angle density of the two lobes, for MIS: zero below the surface, outside the sun's cone. */
+        /* Solid-angle density of the two lobes, for MIS: zero below the surface, outside the sun's cone.
+           The hemisphere is a bit larger, so that no sample of it rounds to a density of zero. */
         public Real pdf_of(SurfaceInteraction<Real> si, v3<Real> direction) {
             var pdf = Real(0);
             if (si.in_medium()) pdf = (Real(1) - sun_select_pdf) * warp::square_to_uniform_sphere_pdf<Real>();
-            else if (dot(direction, si.sp.frame.normal()) > Real(0))
+            else if (dot(direction, si.sp.frame.normal()) > Real(-1e-6))
                 pdf = (Real(1) - sun_select_pdf) * warp::square_to_uniform_hemisphere_pdf<Real>();
-            if (dot(direction, sun_direction) >= sun_cos_radius)
+            if (in_sun(direction))
                 pdf += sun_select_pdf / sun_solid_angle();
             return pdf;
         }
@@ -99,7 +107,7 @@ namespace emitters {
             let select = sun_scale > Real(0) ? sun_select_pdf : Real(0);
             let to_light = uv_pos.z < select ? no_diff sample_sun_cone(uv_dir) : warp::square_to_uniform_sphere<Real>(uv_dir);
             var pdf = (Real(1) - select) * constants<Real>::inv_four_pi;
-            if (dot(to_light, sun_direction) >= sun_cos_radius)
+            if (in_sun(to_light))
                 pdf += select / no_diff sun_solid_angle();
             let weight = radiance(to_light) * bounds.cross_section() / pdf;
             return { no_diff bounds.sample_tangent_disk_ray(to_light, uv_pos.xy), weight };

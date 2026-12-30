@@ -25,10 +25,14 @@ namespace shapes {
         public uint primitive_count() { return 1; }
 
         [Differentiable, PreferRecompute] public SurfacePoint<Real> surface_point(uint32_t primitive, v2<Real> attribute, Transform<Real> transform) {
+            return surface_point_along(warp::square_to_uniform_sphere(attribute), attribute, transform);
+        }
+
+        // The same, `ssample`: direction from the center, that of `attribute`
+        [Differentiable, PreferRecompute] SurfacePoint<Real> surface_point_along(v3<Real> ssample, v2<Real> attribute, Transform<Real> transform) {
             var _transform = mul(to_world.to_transform().forward, transform.forward);
             let _radius = _transform[0][0] * Real(0.5);
             SurfacePoint<Real> sp;
-            let ssample = warp::square_to_uniform_sphere(attribute);
             sp.position = _transform[3].xyz + ssample * _radius;
             let normal = normalize(ssample);
             sp.frame = Frame<Real>(normal);
@@ -42,8 +46,12 @@ namespace shapes {
         }
 
         [Differentiable, PreferRecompute] public SurfaceInteraction<Real> _surface_interaction(Ray<Real> ray, uint32_t primitive, v2<Real> attribute, Transform<Real> transform = Transform<Real>::identity()) {
+            return interaction(ray, surface_point(primitive, attribute, transform));
+        }
+
+        [Differentiable, PreferRecompute] SurfaceInteraction<Real> interaction(Ray<Real> ray, SurfacePoint<Real> sp) {
             SurfaceInteraction<Real> si;
-            si.sp = surface_point(primitive, attribute, transform);
+            si.sp = sp;
             let geo_normal_world = si.sp.frame.to_world(si.sp.geometric_normal);
             if (dot(ray.direction, geo_normal_world) > Real(0)) {
                 si.sp.frame = Frame<Real>(-si.sp.frame.normal());
@@ -62,24 +70,36 @@ namespace shapes {
             return surface_intersection(ray, primitive, attach_to_geometry, transform);
         }
 
+        // From the point of the line that is closest to the center, which keeps more digits than b * b - a * c
+        [Differentiable] static Real discriminant_os(v3<Real> origin, v3<Real> direction) {
+            const Real a = dot(direction, direction);
+            const v3<Real> closest = origin - (dot(origin, direction) / a) * direction;
+            return a * (Real(0.25) - dot(closest, closest));
+        }
+
+        // Its root, for rays that hit. Those that only touch may round to less than 0: a straight line there
+        [Differentiable] static Real root_os(Real a, Real discriminant) {
+            const Real least = Real(2.5e-8) * detach(a);
+            if (discriminant > least) return sqrt(discriminant);
+            const Real root = sqrt(least);
+            return Real(0.5) * (root + discriminant / root);
+        }
+
         [Differentiable] public SurfaceInteraction<Real> surface_intersection(Ray<Real> ray, uint32_t primitive, bool attach_to_geometry, Transform<Real> transform = Transform<Real>::identity()) {
             let _ray_os = ray.transform(to_world.to_transform().inverse);
 
-            v3<Real> center = v3<Real>(Real(0), Real(0), Real(0));
-            Real radius = Real(0.5);
-            const v3<Real> oc = _ray_os.origin - center;
             const Real a = dot(_ray_os.direction, _ray_os.direction);
-            const Real b = dot(oc, _ray_os.direction);
-            const Real c = dot(oc, oc) - radius * radius;
-            const Real discriminant = b * b - a * c;
+            const Real b = dot(_ray_os.origin, _ray_os.direction);
+            const Real root = root_os(a, discriminant_os(_ray_os.origin, _ray_os.direction));
 
-            const Real t1 = (-b - sqrt(discriminant)) / a;
-            const Real t2 = (-b + sqrt(discriminant)) / a;
+            const Real t1 = (-b - root) / a;
+            const Real t2 = (-b + root) / a;
             Real t = select(ray.tmin <= t1, t1, t2);
 
-            v2<Real> attribute = warp::uniform_sphere_to_square(normalize(_ray_os.origin + _ray_os.direction * t));
-            if (attach_to_geometry) attribute = detach(attribute);
-            return _surface_interaction(ray, primitive, attribute, transform);
+            // not by the attribute, which has no derivative at the poles
+            v3<Real> along = normalize(_ray_os.origin + _ray_os.direction * t);
+            if (attach_to_geometry) along = detach(along);
+            return interaction(ray, surface_point_along(along, warp::uniform_sphere_to_square(along), transform));
         }
 
         [Differentiable] public SurfaceSample<Real> sample_surface(v3<Real> uv, Transform<Real> transform) {
@@ -89,6 +109,9 @@ namespace shapes {
             ss.pdf = Real(1) / ss.sp.area; // TODO wrong pdf for non-uniform scale
             return ss;
         }
+
+        // 1 - cosine of the cone around the sphere, which has that sine
+        [Differentiable] static Real cone_height(Real sine) { return sine * sine / (Real(1) + safe_sqrt(Real(1) - sine * sine)); }
 
         [Differentiable] public DirectionSample<Real> sample_direction(SurfaceInteraction<Real> si, v3<Real> uv, Transform<Real> transform) {
             var _transform = mul(to_world.to_transform().forward, transform.forward);
@@ -112,13 +135,12 @@ namespace shapes {
             }
 
             L = normalize(L);
-            Real cosTheta = sqrt(C) / d;
+            Real height = cone_height(_radius / d);
             DirectionSample<Real> ds;
-            ds.direction = warp::square_to_uniform_cone(uv.xy, cosTheta);
+            ds.direction = warp::square_to_uniform_cone_of_height(uv.xy, height);
 
-            Real B = d * ds.direction.z;
-            Real det = safe_sqrt(B * B - C);
-            ds.distance = B - det;
+            Real sine2 = dot(ds.direction.xy, ds.direction.xy);
+            ds.distance = d * ds.direction.z - safe_sqrt(_radius * _radius - d * d * sine2);
 
             var frame = Frame<Real>(L);
             ds.direction = frame.to_world(ds.direction);
@@ -127,7 +149,7 @@ namespace shapes {
             ds.sp.frame = Frame<Real>(sp_normal);
             ds.sp.geometric_normal = v3<Real>(Real(0), Real(0), Real(1));
             ds.sp.area = constants<Real>::four_pi * _radius * _radius;
-            ds.pdf = warp::square_to_uniform_cone_pdf<false>(ds.direction, cosTheta);
+            ds.pdf = constants<Real>::inv_two_pi / height;
             ds.delta = false;
             ds.sp.uv = warp::uniform_sphere_to_square(sp_normal);  // as surface_point maps it
             ds.sp.attribute = ds.sp.uv;
@@ -144,8 +166,7 @@ namespace shapes {
                 let n = normalize(si.sp.position + ds.direction * ds.distance - _center);
                 return warp::area_to_solid_angle(constants<Real>::four_pi * _radius * _radius, ds.distance, dot(ds.direction, n));
             }
-            Real cosTheta = safe_sqrt(d * d - _radius * _radius) / d;
-            return warp::square_to_uniform_cone_pdf<false>(ds.direction, cosTheta);
+            return constants<Real>::inv_two_pi / cone_height(_radius / d);
         }
 
         public Real pdf_surface(Transform<Real> transform) { 
@@ -156,13 +177,9 @@ namespace shapes {
             v3<Real> origin, v3<Real> direction, no_diff Real t_min
         ) {
             // https://en.wikipedia.org/wiki/Quadratic_formula
-            v3<Real> center = v3<Real>(Real(0), Real(0), Real(0));
-            Real radius = Real(0.5);
-            const v3<Real> oc = origin - center;
             const Real a = dot(direction, direction);
-            const Real b = dot(oc, direction);
-            const Real c = dot(oc, oc) - radius * radius;
-            const Real discriminant = b * b - a * c;
+            const Real b = dot(origin, direction);
+            const Real discriminant = discriminant_os(origin, direction);
 
             if (discriminant >= Real(0))
             {

@@ -16,6 +16,7 @@ namespace emitters {
             v3<Real> local_dir = normalize(mul(v4<Real>(dir, Real(0.0)), to_world.to_transform().inverse).xyz);
             Real u = atan2(local_dir.z, local_dir.x) * constants<Real>::inv_two_pi + Real(0.5);
             Real v = -asin(clamp(local_dir.y, Real(-1.0), Real(1.0))) * constants<Real>::inv_pi + Real(0.5);
+            if (radiance.has_texture()) v = clamp(v, Real(0.5) / Real(radiance.height), Real(1.0) - Real(0.5) / Real(radiance.height)); // its first row is not next to its last
             return v2<Real>(u, v);
         }
 
@@ -44,8 +45,8 @@ namespace emitters {
 
         [Differentiable] public Real pdf_direction(SurfaceInteraction<Real> si, DirectionSample<Real> ds) {
             if (si.in_medium()) return warp::square_to_uniform_sphere_pdf<Real>();
-            // only the hemisphere around the normal is sampled: directions below go to the bsdf alone
-            return dot(ds.direction, si.sp.frame.normal()) > Real(0) ? warp::square_to_uniform_hemisphere_pdf<Real>() : Real(0);
+            // only the hemisphere around the normal is sampled, a bit more because of the rounding: directions below go to the bsdf alone
+            return dot(detach(ds.direction), detach(si.sp.frame.normal())) > Real(-1e-6) ? warp::square_to_uniform_hemisphere_pdf<Real>() : Real(0);
         }
 
         [Differentiable] public Spectrum<Real> evaluate_direction(SurfaceInteraction<Real> si, v3<Real> uv) {
