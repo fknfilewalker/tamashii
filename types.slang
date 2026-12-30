@@ -369,6 +369,12 @@ public Real length2<Real : floating_point, int N>(vector<Real, N> v) {
     return dot(v, v);
 }
 
+// normalize() with the right derivative for short vectors too, Slang fades out that of length() below 3e-4
+[ForceInline, PreferRecompute, Differentiable]
+public vector<Real, N> normalized<Real : floating_point, int N>(vector<Real, N> v) {
+    return normalize(v * detach(Real(1) / length(v)));
+}
+
 // Abramowitz & Stegun 7.1.26 approximation of the error function (max error ~1.5e-7).
 [ForceInline, PreferRecompute, Differentiable]
 public Real erf<Real : floating_point>(Real x) {

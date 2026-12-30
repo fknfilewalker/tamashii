@@ -36,7 +36,7 @@ namespace shapes {
             v2<Real> offset = attribute - Real(0.5);
             if (primitive == 1) offset = v2<Real>(-offset.x, -offset.y);
             sp.position = mul(v4<Real>(offset.y, Real(0), offset.x, Real(1)), mul(to_world.to_transform().forward, transform.forward)).xyz;
-            let normal = normalize(mul(v3<Real>(Real(0), Real(1), Real(0)), transpose(m3x3<Real>(mul(to_world.to_transform().inverse, transform.inverse)))));
+            let normal = normalized(mul(v3<Real>(Real(0), Real(1), Real(0)), transpose(m3x3<Real>(mul(to_world.to_transform().inverse, transform.inverse)))));
             sp.frame = Frame<Real>(normal);
             sp.geometric_normal = v3<Real>(Real(0), Real(0), Real(1));
             sp.area = area(transform.forward);

@@ -196,14 +196,14 @@ namespace shapes {
             SurfacePoint<Real> sp;
             sp.position = interpolate(tri.pos[0], tri.pos[1], tri.pos[2], attribute);
             sp.geometric_normal = cross(tri.pos[1] - tri.pos[0], tri.pos[2] - tri.pos[0]);
-            sp.area = length(sp.geometric_normal) * Real(0.5);
-            let geo_normal = normalize(sp.geometric_normal);
+            let geo_normal = normalized(sp.geometric_normal);
+            sp.area = dot(sp.geometric_normal, detach(geo_normal)) * Real(0.5); // length(), which also loses its derivative, see normalized()
             var shading_normal = v3<Real>(Real(0));
             if (has_normals())
                 shading_normal = mul(interpolate(normals[{indices.x}], normals[{indices.y}], normals[{indices.z}], attribute), transpose(m3x3<Real>(t.inverse)));
             // degenerate (zero/opposing vertex normals) falls back to flat shading
             if (dot(shading_normal, shading_normal) > Real(1e-12)) {
-                shading_normal = normalize(shading_normal);
+                shading_normal = normalized(shading_normal);
                 // shading normal on the geometric side
                 if (dot(shading_normal, geo_normal) < Real(0)) shading_normal = -shading_normal;
                 sp.frame = Frame<Real>(shading_normal);
@@ -230,7 +230,7 @@ namespace shapes {
             var u = mul(tangent.xyz, m3x3<Real>(t.forward));
             u = u - n0 * dot(n0, u);
             if (dot(u, u) < Real(1e-12)) return sp.frame;
-            u = normalize(u);
+            u = normalized(u);
 
             // the map is relative to the vertex normals: n0 may face away from them, as on mirrored objects
             let mirror = determinant(m3x3<Real>(t.forward)) < Real(0) ? Real(-1) : Real(1);
