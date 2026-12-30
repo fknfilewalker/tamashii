@@ -1,7 +1,10 @@
 """glTF 2.0 scenes."""
+import base64
 import copy
+import functools
 import math
 import pathlib
+import urllib.parse
 import warnings
 import numpy as np
 import pygltflib
@@ -21,6 +24,11 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
     if scene is None:
         raise Exception(f"Failed to load scene from {file}")
 
+    @functools.cache
+    def buffer_data(index: int) -> bytes:
+        """Decoded once: it may be base64 of the whole scene, with thousands of accessors."""
+        return scene.get_data_from_buffer_uri(scene.buffers[index].uri)
+
     images: dict[tuple[int, bool], core.ImageResource] = {}
 
     def texture_image(texture: int, raw: bool = False) -> core.ImageResource:
@@ -28,12 +36,15 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
         source = scene.textures[texture].source
         if (source, raw) not in images:
             image = scene.images[source]
-            if image.uri is not None:
-                bitmap = spy.Bitmap(str(file.parent / image.uri))
+            if image.uri is not None and not image.uri.startswith("data:"):
+                bitmap = spy.Bitmap(str(file.parent / urllib.parse.unquote(image.uri)))
             else:
-                bufferView = scene.bufferViews[image.bufferView]
-                buffer = scene.buffers[bufferView.buffer]
-                data = scene.get_data_from_buffer_uri(buffer.uri)[bufferView.byteOffset:bufferView.byteOffset+bufferView.byteLength]
+                if image.uri is not None:
+                    data = base64.b64decode(image.uri.split(",", 1)[1])
+                else:
+                    bufferView = scene.bufferViews[image.bufferView]
+                    offset = bufferView.byteOffset or 0
+                    data = buffer_data(bufferView.buffer)[offset:offset + bufferView.byteLength]
                 bitmap = spy.Bitmap.load_from_numpy(np.array(np.frombuffer(data, np.uint8)))
             images[source, raw] = core.ImageResource.from_image(program.device, bitmap, raw=raw, max_size=max_texture_size)
         return images[source, raw]
@@ -58,7 +69,6 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
     def load_accessor(index):
         accessor = scene.accessors[index]
         bufferView = scene.bufferViews[accessor.bufferView]
-        buffer = scene.buffers[bufferView.buffer]
 
         dtype = np.dtype(np.float32)
         match accessor.componentType:
@@ -92,7 +102,7 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
         return np.ndarray(
             shape=(accessor.count, element_count),
             dtype=dtype,
-            buffer=scene.get_data_from_buffer_uri(buffer.uri),
+            buffer=buffer_data(bufferView.buffer),
             offset=(bufferView.byteOffset or 0) + (accessor.byteOffset or 0),
             strides=(stride, dtype.itemsize)
         )
