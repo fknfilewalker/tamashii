@@ -530,12 +530,10 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
                 tint = np.ones(3)
             else:
                 tint = color(p, "TransparentColor", (1, 1, 1)) * number(p, "TransparencyFactor", 1.0) if "TransparentColor" in p else np.ones(3)
-            if bool(number(p, physical + "thin_walled", 0.0)):
-                note("thin walled glass, rendered as a pass-through surface", name)
-                eta = bsdfs.Ior.air
-            bsdf_list.append(bsdfs.Dielectric(name=name, reflectance=core.Texture(spy.float3(*tint)),
-                                              roughness=core.Texture(roughness if isinstance(roughness, float) else 0.0),
-                                              eta_i=core.Texture(bsdfs.Ior.air), eta_t=core.Texture(eta)))
+            glass = bsdfs.ThinDielectric if bool(number(p, physical + "thin_walled", 0.0)) else bsdfs.Dielectric
+            bsdf_list.append(glass(name=name, reflectance=core.Texture(spy.float3(*tint)),
+                                   roughness=core.Texture(roughness if isinstance(roughness, float) else 0.0),
+                                   eta_i=core.Texture(bsdfs.Ior.air), eta_t=core.Texture(eta)))
         elif roughness is not None and metalness >= 0.5:
             bsdf_list.append(bsdfs.Conductor(name=name, reflectance=reflectance, roughness=scalar_texture(roughness)))
         elif roughness is not None:

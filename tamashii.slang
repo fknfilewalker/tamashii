@@ -54,6 +54,7 @@ __include "bsdfs/dielectric.slang";
 __include "bsdfs/plastic.slang";
 __include "bsdfs/conductor.slang";
 __include "bsdfs/null.slang";
+__include "bsdfs/thin_dielectric.slang";
 
 __include "medium.slang";
 __include "media/homogeneous.slang";

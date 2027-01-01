@@ -170,8 +170,33 @@ class Null(Bsdf):
     def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
         pass
 
+class ThinDielectric(Bsdf):
+    """A thin sheet such as a window pane as a single surface: light reflects or passes without being bent."""
+
+    def __init__(self,
+                 reflectance: core.Texture[spy.float3]=core.Texture(spy.float3(1.0)),
+                 roughness: core.Texture[float]=core.Texture(0.0),
+                 eta_i: core.Texture[float]=core.Texture(Ior.air),
+                 eta_t: core.Texture[float]=core.Texture(Ior.glass),
+                 name: str=""):
+        self.name = name
+        self.reflectance = reflectance
+        self.roughness = roughness
+        self.eta_i = eta_i
+        self.eta_t = eta_t
+
+    def write(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor | spy.ShaderCursor):
+        self.reflectance.set(cursor.reflectance)
+        self.roughness.set(cursor.roughness)
+        self.eta_i.set(cursor.eta_i)
+        self.eta_t.set(cursor.eta_t)
+
+    def read(self, program: spy.ShaderProgram, cursor: spy.BufferElementCursor):
+        pass
+
 core.register_plugin(Diffuse, "bsdfs::Diffuse<float>")
 core.register_plugin(Plastic, "bsdfs::Plastic<float>")
 core.register_plugin(Dielectric, "bsdfs::Dielectric<float>")
 core.register_plugin(Conductor, "bsdfs::Conductor<float>")
 core.register_plugin(Null, "bsdfs::Null<float>")
+core.register_plugin(ThinDielectric, "bsdfs::ThinDielectric<float>")

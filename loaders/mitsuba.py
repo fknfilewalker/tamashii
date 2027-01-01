@@ -196,12 +196,9 @@ def load(program: spy.ShaderProgram, file: pathlib.Path, max_texture_size: int =
                     # no transmission: only the Fresnel reflection of the surface remains
                     f0 = bsdfs.Ior.f0(eta_i, eta_t)
                     return bsdfs.Conductor(name=name, reflectance=core.Texture(spy.float3(f0)), roughness=roughness)
-                if kind == 'thindielectric':
-                    # a thin sheet does not bend light: pass straight through, loses its reflection
-                    approximate(name, "thin dielectric rendered as a pass-through surface")
-                    eta_t = eta_i
-                return bsdfs.Dielectric(name=name, reflectance=core.Texture(spy.float3(*transmittance)), roughness=roughness,
-                                        eta_i=core.Texture(eta_i), eta_t=core.Texture(eta_t))
+                glass = bsdfs.ThinDielectric if kind == 'thindielectric' else bsdfs.Dielectric
+                return glass(name=name, reflectance=core.Texture(spy.float3(*transmittance)), roughness=roughness,
+                             eta_i=core.Texture(eta_i), eta_t=core.Texture(eta_t))
         approximate(name, f"unsupported type '{kind}', using a grey diffuse")
         return bsdfs.Diffuse(name=name, reflectance=core.Texture(spy.float3(0.5)))
 
